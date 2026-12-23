@@ -2,25 +2,32 @@ import * as T from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { STLExporter } from 'three/addons/exporters/STLExporter.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { skinAttributes } from './geometry.js'
 import { colors } from './view.js'
+
 export async function save(format, group, p, rigged = false) {
   const model = new T.Group()
   model.name = 'Mech3D'
   const material = new T.MeshStandardMaterial({
-    color: colors[p.color],
-    roughness: 0.96 - p.gloss * 0.006,
+    color: colors[p.color] ?? colors[0],
+    roughness: 0.96 - (p.gloss ?? 12) * 0.006,
     metalness: 0,
   })
-  group.children.slice(0, 3).forEach((obj, i) => {
+  const mc = group.userData.meshCount ?? 3
+  const partNames = ['Body', 'Eye_L', 'Eye_R', 'Pelvic_Anatomy']
+  let eyeEndCount = 0
+  group.children.slice(0, mc).forEach((obj, i) => {
     const geometry = obj.geometry.clone()
     geometry.deleteAttribute('occlusion')
+    if (i < 3) eyeEndCount += geometry.attributes.position.count
     const part = new T.Mesh(geometry, material)
-    part.name = ['Body', 'Eye_L', 'Eye_R'][i]
+    part.name = partNames[i] ?? 'Part_' + i
     model.add(part)
   })
   let data
   if (format === 'GLB') {
-    const target = rigged ? bindRig(model, group.userData.rig) : model
+    const target = rigged ? bindRig(model, group.userData.rig, eyeEndCount) : model
     data = await new GLTFExporter().parseAsync(target, { binary: true })
     if (rigged) {
       target.geometry.dispose()
@@ -34,7 +41,7 @@ export async function save(format, group, p, rigged = false) {
     model.updateMatrixWorld(true)
     data = new STLExporter().parse(model, { binary: true })
   }
-  if (format === 'JSON') data = JSON.stringify({ studio: 'Mech3D Body 1', body: p }, null, 2)
+  if (format === 'JSON') data = JSON.stringify({ studio: 'Mech3D Body 2', body: p }, null, 2)
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }))
   a.download = (rigged ? 'Mech3D-rigged.' : 'Mech3D-body.') + format.toLowerCase()
@@ -46,11 +53,9 @@ export async function save(format, group, p, rigged = false) {
   material.dispose()
 }
 
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { skinAttributes } from './geometry.js'
-function bindRig(parts, points) {
+function bindRig(parts, points, eyeEndCount) {
   const geo = mergeGeometries(parts.children.map((o) => o.geometry))
-  const attrs = skinAttributes(geo.attributes.position.count)
+  const attrs = skinAttributes(geo.attributes.position.count, eyeEndCount)
   for (const [key, attr] of Object.entries(attrs)) geo.setAttribute(key, attr)
   const model = new T.SkinnedMesh(geo, parts.children[0].material)
   model.name = 'Mech3D'

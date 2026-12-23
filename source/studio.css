@@ -964,3 +964,119 @@ p strong {
     height: 44px;
   }
 }
+
+/* Multi-view Image-to-Human Studio dialog styles */
+dialog.wide {
+  width: min(680px, 95vw);
+}
+.mv-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: #d5dae1;
+}
+.mv-modes {
+  width: auto;
+  min-width: 280px;
+}
+.mv-modes button {
+  padding: 0 10px;
+  min-height: 28px;
+  font-size: 11.5px;
+}
+.mv-grid {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.mv-grid.cols-1 {
+  grid-template-columns: 1fr;
+}
+.mv-grid.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.mv-grid.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+.mv-card {
+  background: #14171d;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.15s;
+}
+.mv-card.drag,
+.mv-card:hover {
+  border-color: #74e4c380;
+}
+.mv-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--text);
+  border-bottom: 1px solid #232730;
+}
+.mv-badge {
+  font-style: normal;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #232730;
+  color: var(--muted);
+}
+.mv-badge.ok {
+  background: #74e4c322;
+  color: var(--mint);
+}
+.mv-badge.busy {
+  background: #78adff22;
+  color: #8cc0ff;
+}
+.mv-badge.warn {
+  background: #ed818522;
+  color: #f39ca0;
+}
+.mv-thumb {
+  height: 128px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: #101318;
+  position: relative;
+}
+.mv-grid.cols-1 .mv-thumb {
+  height: 195px;
+}
+.mv-thumb canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.mv-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  padding: 8px;
+}
+.mv-placeholder svg {
+  width: 20px;
+  height: 20px;
+  color: var(--mint);
+}
+.swatches {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 9px;
+}

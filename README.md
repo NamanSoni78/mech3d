@@ -1,33 +1,25 @@
-# Mech3D Body Studio
+# Mech3D Studio
 
-Open **index.html** in a current desktop browser with WebGL 2 enabled. Body Studio includes its model, font, shaders, and pose detector. It works offline. The supplied Mech3D V10 application remains available under **Image to 3D**. Its optional neural depth tools may need an internet connection.
+Open **index.html** in a current desktop browser with WebGL 2 enabled. Body Studio includes its anatomy mesh, font, shaders, and MediaPipe pose detector offline. Image to 3D and optional on-device neural depth engines (**Depth Anything V3 Small**, **Apple Depth Pro 2 Small**, **Apple Depth Pro V1**, and **Depth Anything V2**) download weights on demand via ONNX Runtime Web / Transformers.js.
 
-## Start a figure
+## What's New
 
-1. Choose a preset under **Shape**. Drag the sliders or enter numbers. Scroll down to adjust shoulders, chest, waist, hips, legs, arms and head size. Height is standing stature in centimeters. Regional percentages adjust the underlying mesh. They are not circumference measurements.
-2. Choose one of five poses below the figure. Use **Pose** for individual joint angles and **Surface** for color and finish. Drag to orbit, Shift-drag to pan, and scroll or pinch to zoom. Double-click to recenter.
-3. For a reference, choose **Fit from photo** or drop an image onto the viewport. Use one front-facing standing adult with the full head and both feet visible. Keep the arms clear of the torso. Review the landmark overlay and enter the person's height. The default retains the selected body frame. You can choose an estimated frame in the dialog.
-4. Select **Export**. To keep editing in Body Studio, save JSON. Reload it with **Load body settings** under Shape or drop it onto the viewport.
-
-A single image gives an approximate pose and silhouette. Occlusion, viewing angle, loose clothing and foreshortening can change the result. The mesh does not copy the person's identity, hair, clothes or texture. Use manual controls to refine it. The camera guide shows standing stature even when the figure bends.
+1. **Multi-View Image-to-Human Studio (1, 2, 4, or 6 Sides)** — Reconstruct a 3D human figure from a single front view or full 2-, 4-, or 6-side turnaround photos (`Front`, `Right Side`, `Back`, `Left Side`, `Top`, `Bottom / 3/4`). Fuses front/back widths with side-profile depth (chest depth, abdomen, glutes, thighs, calves, posture) and optional **Depth Anything V3 Small** or **Apple Depth Pro 2 Small** neural depth refinement.
+2. **Upgraded Studio Human Anatomy** — High-resolution anatomical sculpting on the 53.5k-vertex Catmull-Clark mesh with muscular controls (`Clavicle & Traps`, `Deltoids`, `Pectorals`, `Abdominals 6-Pack`, `Lats V-Taper`, `Glutes`, `Thighs & Quads`, `Calves`, `Biceps & Arms`, `Posture S-Curve`), dynamic crevice ambient occlusion, warm subsurface-wrap skin shading, 10 studio skin & clay swatches, and 3 studio lighting presets (`Studio`, `Sculptor`, `Anatomy`).
+3. **Male & Female Full Anatomy Mode** — Dedicated `Male` / `Female` anatomy switcher with sex-specific presets (`Classic`, `Athletic`, `Lean`, `Broad` for Male; `Classic`, `Athletic`, `Hourglass`, `Curvy` for Female), `Full Anatomy` vs `Mannequin` toggle, bust/pectoral anatomy sliders (`Breast Size`, `Lift`, `Separation`, `Upper Fullness`, `Pectoral Shelf`, `Areola & Nipple Detail`), and Male & Female pelvic anatomy sculpting sliders cleanly skinned to the `Hips` bone for GLB (static & rigged), OBJ, and STL export.
+4. **Apple Depth Pro 2 Small & Depth Anything V3 Small** — Integrated directly via ONNX Runtime Web in both **Image to 3D** mode and **Body Studio (Image to Human)** mode, alongside Apple Depth Pro V1 and Depth Anything V2.
 
 ## Formats
 
 | File | Contents |
 | --- | --- |
-| GLB · Color model | Static posed mesh, Y up, meters, sculpt color |
-| GLB · Rigged body | Same figure with a 16-bone skeleton and up to four weights per vertex. The current pose becomes the bind pose. Use T-pose for a conventional starting point. |
-| OBJ | Static Y-up mesh with normals. One unit equals one meter. |
-| STL | Binary Z-up geometry in millimeters. Check the scale and supports in your slicer. |
-| JSON | Editable parameters and fitted limb directions. No source photo. |
-
-The rig groups hands and feet as single units. Extreme poses can cause intersections. The eyes are separate closed surfaces. Check intersections and merge shells as needed before fabrication. The figure is for creative use and approximate visualization.
-
-**examples/Athletic.glb** and **examples/Athletic.json** contain the default rig and its settings.
+| GLB · Color model | Static posed mesh, Y up, meters, sculpt/skin color |
+| GLB · Rigged body | 16-bone skeleton with up to four weights per vertex (including pelvic anatomy bound to `Hips`) |
+| OBJ | Static Y-up mesh with normals (1 unit = 1 meter) |
+| STL | Binary Z-up geometry in millimeters |
+| JSON | Editable Body Studio parameters and fitted limb vectors |
 
 ## Rebuild
-
-The standalone file is ready to use. To edit and rebuild it, install Node.js 20 or newer and Python 3.10 or newer. Run these commands from the project folder on Linux or macOS.
 
 ```sh
 cd source
@@ -35,10 +27,4 @@ npm ci
 python3 build.py
 ```
 
-The build writes **index.html** in the project root. Keep the original **mech3d-main/index.html** in its subfolder. The build embeds it for Image to 3D.
-
-- **geometry.js** blends 18 adult reference shapes, applies region-based offsets, poses joints with dual quaternions, and smooths the mesh using Catmull-Clark subdivision.
-- **body.gz** stores the quad mesh, quantized morphs, joint locations, skinning influences and baked occlusion. **body.json** records the counts and joint order.
-- **photo.js** uses MediaPipe Pose Landmarker Lite for landmarks and segmentation. It estimates limb directions and relative body measurements locally.
-- **view.js** handles Three.js rendering, camera and studio lighting. **app.js**, **studio.html** and **studio.css** implement the interface. **export.js** handles downloads and rigging.
-- **LICENSES.txt** contains third-party credits and licenses, including MakeHuman CC0 geometry, Three.js, Inter, Lucide and MediaPipe.
+The build compiles `source/app.js` and bundles `mech3d-main/index.html` into the standalone root `index.html`.
