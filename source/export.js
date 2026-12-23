@@ -37,10 +37,13 @@ export async function save(format, group, p, rigged = false) {
     const geometry = obj.geometry.clone()
     geometry.deleteAttribute('occlusion')
     geometry.deleteAttribute('skinTint')
+    geometry.deleteAttribute('restPos')
+    geometry.deleteAttribute('limbMask')
+    geometry.deleteAttribute('eyeDir')
     const kind = obj.userData.kind ?? 'skin'
     const vCount = geometry.attributes.position.count
 
-    if (kind === 'skin' || kind === 'hair') {
+    if (kind === 'skin' || kind === 'eye' || kind === 'hair') {
       if (i < 3) eyeEndCount += vCount
       if (kind === 'skin') pelvicEndCount = runningCount + vCount
       runningCount += vCount
@@ -51,7 +54,11 @@ export async function save(format, group, p, rigged = false) {
 
     let mat = skinMat
     if (kind === 'hair') mat = hairMat
-    else if (kind === 'cloth') {
+    else if (kind === 'eye') {
+      const em = new T.MeshStandardMaterial({ color: '#eceae6', roughness: 0.12, metalness: 0.0 })
+      createdMats.push(em)
+      mat = em
+    } else if (kind === 'cloth') {
       const fab = CLOTH_FABRICS[p.clothFabric ?? 'Cotton'] ?? CLOTH_FABRICS.Cotton
       const cm = new T.MeshStandardMaterial({
         color: obj.userData.hasClothTex ? '#ffffff' : (obj.userData.clothColor || '#2a3342'),

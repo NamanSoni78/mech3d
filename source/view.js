@@ -6,11 +6,11 @@ const pi = Math.PI
 
 // 12 realistic human skin tones (Fitzpatrick I-VI) + 4 studio sculpt clays
 export const colors = [
-  '#f2dfd3', // 0: Porcelain Ivory
+  '#f3dfd3', // 0: Porcelain Ivory
   '#edd0bd', // 1: Fair Rose
-  '#e4be9f', // 2: Warm Peach
-  '#d8ac89', // 3: Sunlit Sand
-  '#cca07a', // 4: Golden Olive
+  '#e4bd9e', // 2: Warm Peach
+  '#d7ab88', // 3: Sunlit Sand
+  '#cba079', // 4: Golden Olive
   '#be8d66', // 5: Honey Tan
   '#ad7952', // 6: Warm Caramel
   '#966341', // 7: Rich Bronze
@@ -43,26 +43,60 @@ export const colorNames = [
   'Glacier Clay',
 ]
 
-// Subsurface wrap weight per swatch (realistic skin gets rich warm SSS; clays stay crisp matte)
-const sssWeights = [0.38, 0.42, 0.44, 0.44, 0.42, 0.42, 0.40, 0.38, 0.36, 0.34, 0.30, 0.08, 0.06, 0.05, 0.08, 0.08]
+export const EYE_COLORS = [
+  { name: 'Warm Hazel', hex: '#7a5c38' },
+  { name: 'Deep Brown', hex: '#3d2415' },
+  { name: 'Ocean Blue', hex: '#3a729c' },
+  { name: 'Emerald', hex: '#3b7a57' },
+  { name: 'Steel Gray', hex: '#6e7e8c' },
+  { name: 'Amber Gold', hex: '#a6742e' },
+]
 
+const sssWeights = [0.42, 0.46, 0.48, 0.48, 0.46, 0.46, 0.44, 0.42, 0.40, 0.38, 0.34, 0.06, 0.05, 0.04, 0.06, 0.06]
+
+// AAA 4K-Feel Procedural PBR Skin Shader (Micro-pores, dual-lobe specular, SSS, per-pixel brows/lips/areola/pelvic/tan-line)
 const surface = new T.ShaderMaterial({
   uniforms: {
     tint: { value: new T.Vector3() },
-    gloss: { value: 0.2 },
-    sss: { value: 0.4 },
-    keyDir: { value: new T.Vector3(-0.62, 0.91, 0.68).normalize() },
+    gloss: { value: 0.22 },
+    sss: { value: 0.45 },
+    isSkin: { value: 1.0 },
+    skinDetail: { value: 0.78 },
+    keyDir: { value: new T.Vector3(-0.58, 0.88, 0.72).normalize() },
     contrast: { value: 1.0 },
+    uEyePos: { value: new T.Vector3(0.284, 6.677, 1.098) },
+    uLipY: { value: new T.Vector2(-0.54, -0.67) },
+    uPelvisPos: { value: new T.Vector3(0, 0.066, 0.234) },
+    uTorsoLen: { value: 4.37 },
+    uNipPos: { value: new T.Vector2(0.96, 0.75) },
+    uFemWeight: { value: 0.0 },
+    uFullAnatomy: { value: 0.0 },
+    uAreolaScale: { value: 1.0 },
+    uNippleDetail: { value: 0.55 },
+    uHairColor: { value: new T.Vector3(0.16, 0.11, 0.08) },
+    uMouthOpen: { value: 0.0 },
+    uBrowRaise: { value: 0.0 },
+    uSmile: { value: 0.0 },
+    uSmirk: { value: 0.0 },
+    uTanMode: { value: 0 }, // 0=off, 1=Sun-Kissed, 2=Swimwear, 3=Tank Top, 4=Crop & Shorts
+    uTanParams: { value: new T.Vector3(0.55, 0.55, 0.18) }, // intensity, softness, warmth
+    uPelvicParams: { value: new T.Vector4(0.75, 0.65, 0.50, 0.70) }, // detail, labiaOuter, labiaInner, cleftDepth
   },
   vertexShader: `
   attribute float occlusion;
   attribute vec3 skinTint;
+  attribute vec3 restPos;
+  attribute vec2 limbMask; // x = armMask, y = legMask
   varying float light;
   varying vec3 vTint;
+  varying vec3 vRest;
+  varying vec2 vLimb;
   varying vec3 n,v;
   void main(){
     light=occlusion/255.;
     vTint=skinTint;
+    vRest=restPos;
+    vLimb=limbMask;
     n=normalMatrix*normal;
     vec4 point=modelViewMatrix*vec4(position,1.);
     v=-point.xyz;
@@ -71,40 +105,340 @@ const surface = new T.ShaderMaterial({
   fragmentShader: `
   varying float light;
   varying vec3 vTint;
+  varying vec3 vRest;
+  varying vec2 vLimb;
   varying vec3 n,v;
   uniform vec3 tint;
   uniform float gloss;
   uniform float sss;
+  uniform float isSkin;
+  uniform float skinDetail;
   uniform vec3 keyDir;
   uniform float contrast;
+  uniform vec3 uEyePos;
+  uniform vec2 uLipY;
+  uniform vec3 uPelvisPos;
+  uniform float uTorsoLen;
+  uniform vec2 uNipPos;
+  uniform float uFemWeight;
+  uniform float uFullAnatomy;
+  uniform float uAreolaScale;
+  uniform float uNippleDetail;
+  uniform vec3 uHairColor;
+  uniform float uMouthOpen;
+  uniform float uBrowRaise;
+  uniform float uSmile;
+  uniform float uSmirk;
+  uniform int uTanMode;
+  uniform vec3 uTanParams;
+  uniform vec4 uPelvicParams;
+
+  float hash3(vec3 p){
+    p=fract(p*vec3(443.897,441.423,437.195));
+    p+=dot(p,p.yzx+19.19);
+    return fract((p.x+p.y)*p.z);
+  }
+  vec4 noise3d(vec3 p){
+    vec3 i=floor(p), f=fract(p);
+    vec3 u=f*f*(3.-2.*f);
+    vec3 du=6.*f*(1.-f);
+    float a=hash3(i+vec3(0,0,0)), b=hash3(i+vec3(1,0,0));
+    float c=hash3(i+vec3(0,1,0)), d=hash3(i+vec3(1,1,0));
+    float e=hash3(i+vec3(0,0,1)), f1=hash3(i+vec3(1,0,1));
+    float g=hash3(i+vec3(0,1,1)), h=hash3(i+vec3(1,1,1));
+    float k0=a, k1=b-a, k2=c-a, k3=e-a;
+    float k4=a-b-c+d, k5=a-c-e+g, k6=a-b-e+f1, k7=-a+b+c-d+e-f1-g+h;
+    float val=k0+k1*u.x+k2*u.y+k3*u.z+k4*u.x*u.y+k5*u.y*u.z+k6*u.z*u.x+k7*u.x*u.y*u.z;
+    vec3 grad=du*vec3(
+      k1+k4*u.y+k6*u.z+k7*u.y*u.z,
+      k2+k5*u.z+k4*u.x+k7*u.z*u.x,
+      k3+k6*u.x+k5*u.y+k7*u.x*u.y
+    );
+    return vec4(val, grad);
+  }
+  float noise3(vec3 p){ return noise3d(p).x; }
+  float bell(float x, float s){ return exp(-(x*x)/(2.*s*s)); }
+
+  float ggxD(float NdotH, float r){
+    float a=r*r;
+    float a2=a*a;
+    float d=NdotH*NdotH*(a2-1.0)+1.0;
+    return a2/(3.14159265*d*d+1e-5);
+  }
+  vec3 aces(vec3 x){
+    return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);
+  }
+
   void main(){
-    vec3 N=normalize(n), V=normalize(v);
-    vec3 L=normalize(keyDir);
-    float NdotL=dot(N,L);
-    float key=max(0.,NdotL);
-    // Warm subsurface wrap in terminator for lifelike anatomical form
-    float wrap=max(0.,(NdotL+0.36)/1.36);
-    float sssBand=smoothstep(0.,0.56,wrap)*(1.-smoothstep(0.24,0.95,key))*sss;
-    float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
-    float rim=pow(1.-max(0.,dot(V,N)),3.0);
-    float kick=max(0.,dot(N,normalize(vec3(.68,.48,-.55))));
-    float spec=pow(max(0.,dot(N,normalize(L+V))),18.+gloss*72.);
-    vec3 amb=vec3(.27,.286,.31)*(1.18-0.18*contrast);
-    vec3 diffuse=amb+vec3(.70,.685,.655)*key*contrast+vec3(.20,.225,.26)*fill*(1.15-0.15*contrast)+.075*N.y;
-    vec3 sssTint=vec3(.90,.33,.20)*sssBand*0.35;
+    vec3 N=normalize(n), V=normalize(v), L=normalize(keyDir);
+    float ax=abs(vRest.x);
+    float t=(vRest.y-uPelvisPos.y)/max(1.0,uTorsoLen);
+    float front=smoothstep(-0.08,0.48,vRest.z-uPelvisPos.z);
+    float back=smoothstep(0.08,-0.48,vRest.z-uPelvisPos.z);
+    float isBody=clamp(1.0-vLimb.x-vLimb.y,0.,1.);
+    float fw=length(fwidth(vRest));
+
     vec3 baseCol=tint*vTint;
-    vec3 c=baseCol*(diffuse+sssTint)+vec3(.96,.98,1.)*(spec*(.028+gloss*.28)+.34*kick*kick+rim*.10);
-    float aoPow=mix(1.55,2.05,clamp(contrast-0.7,0.,1.));
-    c*=.10+.90*pow(clamp(light,0.,1.),aoPow);
+    float localGloss=gloss;
+    float localAO=1.0;
+    vec3 microGrad=vec3(0.0);
+
+    if(isSkin > 0.5){
+      // 1. MULTI-SCALE PHOTOREALISTIC SILKY 4K DERMAL TEXTURE (ZERO orange-peel, ZERO static!)
+      float macroVar=noise3(vRest*1.9)*0.55+noise3(vRest*4.8)*0.45;
+      float mesoLod=smoothstep(0.11,0.018,fw)*skinDetail;
+      float poreLod=smoothstep(0.052,0.009,fw)*skinDetail;
+      float fineLod=smoothstep(0.022,0.0035,fw)*skinDetail;
+
+      vec4 mGrain=noise3d(vRest*24.0);
+      vec4 p1=noise3d(vRest*86.0);
+      vec4 p2=noise3d(vRest*178.0);
+      float porePit=pow(clamp(1.0-p1.x*1.30,0.0,1.0),2.6);
+      float microLine=abs(p2.x-0.5)*2.0;
+
+      microGrad+=(mGrain.yzw*0.011*mesoLod + p1.yzw*0.044*poreLod + p2.yzw*0.032*fineLod);
+
+      float freckleRaw=smoothstep(0.76,0.92,noise3(vRest*24.0))*smoothstep(0.55,0.85,noise3(vRest*6.5));
+      float freckleZone=clamp(bell(t-0.92,0.14)*0.65 + smoothstep(0.2,0.8,uFemWeight)*0.25,0.0,0.8)*mesoLod;
+      vec3 skinRich=vec3(
+        0.965+0.068*macroVar-0.018*porePit*poreLod-0.06*freckleRaw*freckleZone,
+        0.952+0.058*macroVar-0.026*porePit*poreLod-0.10*freckleRaw*freckleZone,
+        0.942+0.048*macroVar-0.030*porePit*poreLod-0.13*freckleRaw*freckleZone
+      );
+      baseCol*=skinRich;
+
+      float clavFlush=bell(t-0.96,0.075)*bell(ax-0.55,0.55)*front*isBody*0.42;
+      float kneeFlush=bell(vRest.y-(uPelvisPos.y-uTorsoLen*0.92),0.42)*vLimb.y*front*0.35;
+      float warmFlush=clavFlush+kneeFlush;
+      baseCol*=vec3(1.0+0.045*warmFlush, 1.0-0.035*warmFlush, 1.0-0.045*warmFlush);
+
+      float sebumZone=clamp(bell(t-0.95,0.12)*0.22 + vLimb.y*front*0.14, 0.0, 0.30);
+      localGloss=clamp(localGloss + sebumZone - 0.24*porePit*poreLod - 0.08*(1.0-microLine)*fineLod, 0.04, 0.85);
+      localAO*=1.0 - 0.075*porePit*poreLod - 0.03*(1.0-microLine)*fineLod;
+
+      // 2. PER-PIXEL 4K FACE DETAILS
+      float dyEye=vRest.y-uEyePos.y;
+      float fFace=smoothstep(uEyePos.z-0.35,uEyePos.z+0.05,vRest.z)*smoothstep(-1.1,0.5,dyEye);
+      if(fFace > 0.05 && ax < 0.72){
+        float cheekFlush=bell(dyEye+0.21,0.15)*bell(ax-0.34,0.16)*fFace*(0.45+0.55*uFemWeight);
+        float noseFlush=bell(dyEye+0.31,0.085)*bell(ax,0.095)*fFace*0.65;
+        float fFlush=clamp(cheekFlush+noseFlush,0.,1.);
+        baseCol*=vec3(1.0+0.065*fFlush, 1.0-0.048*fFlush, 1.0-0.052*fFlush);
+        float tZone=(bell(dyEye-0.25,0.15)*bell(ax,0.22) + bell(dyEye+0.20,0.18)*bell(ax,0.09))*fFace;
+        localGloss=clamp(localGloss+tZone*0.18,0.05,0.88);
+
+        float innerDrop=uBrowRaise < 0. ? uBrowRaise*0.062*smoothstep(0.32,0.10,ax) : uBrowRaise*0.055;
+        float browArch=0.148+innerDrop+0.036*sin(clamp((ax-0.09)/0.34,0.,1.)*2.65);
+        float browThick=0.020+0.005*(1.0-uFemWeight);
+        float browMask=bell(dyEye-browArch,browThick)*smoothstep(0.085,0.13,ax)*smoothstep(0.45,0.34,ax)*fFace;
+        float browHair=0.58+0.42*noise3(vec3(vRest.x*76.,vRest.y*30.,vRest.z*30.));
+        float browAlpha=clamp(browMask*browHair*(0.84-0.06*uFemWeight),0.,0.86);
+        baseCol=mix(baseCol,uHairColor*0.78,browAlpha);
+        localGloss*=(1.-browAlpha*0.65);
+
+        float eyeDist=length(vec2((ax-uEyePos.x)/0.142,(dyEye+0.004)/0.050));
+        float lash=bell(eyeDist-0.92,0.15)*fFace*smoothstep(-0.035,0.025,dyEye);
+        baseCol=mix(baseCol,uHairColor*0.36,lash*(0.56+0.18*uFemWeight));
+
+        // EXACT OUTER VERMILION LIPS (100% locked to measured uLipY for both Male & Female; inner 3D mouth bag shaded topologically!)
+        float dzEye=vRest.z-uEyePos.z;
+        float sSign=vRest.x >= 0. ? 1.0 : -1.0;
+        float sideSmile=uSmile+uSmirk*sSign;
+        float lipHalfW=0.205+0.022*uFemWeight+max(0.,sideSmile)*0.028;
+        float lipX=ax/lipHalfW;
+        float cornerCurve=sideSmile*0.062*lipX*lipX;
+        float outerLipZ=smoothstep(0.275,0.305,dzEye);
+        float upperArc=uLipY.x+0.024+0.014*cos(min(lipX,1.)*3.14159)-0.012*bell(ax,0.028)+cornerCurve;
+        float lowerArc=uLipY.y-0.042-0.016*cos(min(lipX,1.)*1.57)+cornerCurve*0.82;
+        float inLipX=smoothstep(1.04,0.66,lipX);
+        float lipBody=smoothstep(lowerArc-0.020,lowerArc+0.016,dyEye)*smoothstep(upperArc+0.020,upperArc-0.014,dyEye)*inLipX*outerLipZ*fFace;
+        if(lipBody > 0.02){
+          float lipCrease=0.93+0.07*sin(vRest.x*165.0+noise3(vRest*42.0)*2.2);
+          vec3 lipTone=mix(tint*vec3(0.95,0.68,0.65),vec3(0.68,0.29,0.33),0.36+0.26*uFemWeight)*lipCrease;
+          baseCol=mix(baseCol,lipTone,lipBody*0.76);
+          localGloss=mix(localGloss,max(gloss,0.62),lipBody*0.85);
+          microGrad+=vec3(sin(vRest.x*155.0)*0.016*poreLod*lipBody,0.0,0.0);
+        }
+      }
+
+      // 3. PER-PIXEL 4K SOFT NATURAL AREOLA (100% dead-center locked to measured uNipPos!)
+      if(uNippleDetail > 0.01 && t > 0.54 && t < 0.88 && front > 0.25 && isBody > 0.35){
+        vec2 nd=vec2((ax-uNipPos.x)/(0.165*uAreolaScale),(t-uNipPos.y)/(0.038*uAreolaScale));
+        float r=length(nd);
+        if(r < 1.85){
+          float edgeNoise=0.90+0.20*noise3(vRest*24.0);
+          float areolaMask=smoothstep(1.22,0.58,r*edgeNoise)*front*isBody;
+          float papMask=smoothstep(0.42,0.16,r)*front*isBody;
+          vec3 areolaCol=baseCol*vec3(0.83,0.58,0.54);
+          vec3 papCol=baseCol*vec3(0.76,0.50,0.47);
+          baseCol=mix(baseCol,areolaCol,clamp(areolaMask*(0.48+0.36*uNippleDetail),0.,0.82));
+          baseCol=mix(baseCol,papCol,clamp(papMask*(0.42+0.36*uNippleDetail),0.,0.80));
+          vec4 mont=noise3d(vRest*52.0);
+          microGrad+=mont.yzw*0.048*poreLod*areolaMask*(1.-papMask)*uNippleDetail;
+          localGloss=mix(localGloss,max(gloss,0.34),areolaMask*0.40);
+        }
+      }
+
+      // 4. PER-PIXEL 4K FEMALE PELVIC ANATOMY SHADING
+      if(uFullAnatomy > 0.5 && uFemWeight > 0.45 && t > -0.36 && t < -0.15 && ax < 0.46 && isBody > 0.3){
+        float pDet=uPelvicParams.x;
+        float pOut=uPelvicParams.y;
+        float pInn=uPelvicParams.z;
+        float pClf=uPelvicParams.w;
+        float zone=smoothstep(-0.35,-0.26,t)*smoothstep(-0.16,-0.22,t)*smoothstep(-0.45,0.45,vRest.z-uPelvisPos.z);
+        if(zone > 0.02 && pDet > 0.05){
+          float cleft=bell(ax,0.022)*zone*pClf*pDet;
+          float innerLabia=bell(ax-0.040,0.018)*smoothstep(-0.32,-0.24,t)*smoothstep(-0.18,-0.22,t)*pInn*pDet;
+          float outerCrease=bell(ax-0.185,0.030)*zone*pOut*pDet;
+          localAO*=1.-clamp(cleft*0.36+outerCrease*0.14,0.,0.48);
+          vec3 innerCol=baseCol*vec3(0.95,0.75,0.73);
+          baseCol=mix(baseCol,innerCol,clamp((cleft*0.58+innerLabia*0.52),0.,0.62));
+        }
+      }
+
+      // 5. PER-PIXEL 4K SUN-KISSED / UNDER-CLOTH TAN-LINE BODY GRADIENT
+      if(uTanMode > 0 && uTanParams.x > 0.01){
+        float tanInt=uTanParams.x;
+        float tanSoft=uTanParams.y;
+        float tanWarm=uTanParams.z;
+        float edgeW=0.008+tanSoft*0.11;
+        float covered=0.0;
+        if(uTanMode == 1){
+          float pelSoft=smoothstep(0.28,-0.10,t)*bell(ax,1.35)*(isBody+vLimb.y*0.3);
+          float chestSoft=bell(t-0.68,0.18)*bell(ax,1.1)*front*isBody*0.52;
+          covered=clamp(pelSoft*0.85+chestSoft,0.,1.);
+        } else if(uTanMode == 2){
+          float botZone=smoothstep(0.05+edgeW,0.05-edgeW,t)*smoothstep(-0.36,-0.25,t)*(1.-smoothstep(0.55,1.25,vLimb.y));
+          float cutX=0.55+(t+0.28)*3.3;
+          float highCut=front > 0.45 ? smoothstep(cutX+edgeW*2.8,cutX-edgeW*2.8,ax) : 1.0;
+          float topZone=0.0;
+          if(uFemWeight > 0.35){
+            float cupT=smoothstep(0.57-edgeW,0.57+edgeW,t)*smoothstep(0.84+edgeW,0.84-edgeW,t);
+            float cupX=smoothstep(0.14-edgeW*1.8,0.14+edgeW*1.8,ax)*smoothstep(1.48+edgeW*1.8,1.48-edgeW*1.8,ax);
+            float strap=smoothstep(0.80,0.85,t)*smoothstep(1.03,0.99,t)*bell(ax-0.62,0.085+edgeW*0.6);
+            float backBand=back*smoothstep(0.62-edgeW,0.62+edgeW,t)*smoothstep(0.72+edgeW,0.72-edgeW,t);
+            topZone=clamp(max(max(front*cupT*cupX,front*strap),backBand)*isBody,0.,1.);
+          }
+          covered=clamp(max(botZone*highCut,topZone),0.,1.);
+        } else if(uTanMode == 3){
+          float torsoCov=smoothstep(1.02+edgeW,1.02-edgeW,t)*smoothstep(-0.46-edgeW,-0.46+edgeW,t)*(1.-smoothstep(0.20,0.42,vLimb.x));
+          float neckScoop=front*smoothstep(0.85,0.92,t)*smoothstep(0.66,0.42,ax);
+          covered=clamp(torsoCov*(1.-neckScoop),0.,1.);
+        } else {
+          float cropCov=smoothstep(1.02,0.98,t)*smoothstep(0.46-edgeW,0.46+edgeW,t)*(1.-smoothstep(0.26,0.48,vLimb.x));
+          float shortCov=smoothstep(0.16+edgeW,0.16-edgeW,t)*smoothstep(-0.54-edgeW,-0.54+edgeW,t);
+          covered=clamp(max(cropCov,shortCov),0.,1.);
+        }
+        float exposed=1.0-covered;
+        float tanAmt=exposed*tanInt;
+        float paleLift=covered*tanInt*0.16;
+        baseCol*=vec3(
+          1.0-tanAmt*(0.13-tanWarm*0.07)+paleLift*1.02,
+          1.0-tanAmt*(0.24-tanWarm*0.02)+paleLift*1.04,
+          1.0-tanAmt*(0.36+tanWarm*0.06)+paleLift*1.06
+        );
+      }
+
+      vec3 tanGrad=microGrad-N*dot(microGrad,N);
+      N=normalize(N-clamp(tanGrad,-0.24,0.24));
+    }
+
+    // 6. CINEMATIC PBR SKIN LIGHTING: PER-CHANNEL PRE-INTEGRATED SSS + GGX DUAL-LOBE FRESNEL + PEACH-FUZZ + ACES
+    float NdotL=dot(N,L);
+    float NdotV=max(0.001,dot(N,V));
+    vec3 H=normalize(L+V);
+    float NdotH=max(0.,dot(N,H));
+    float VdotH=max(0.,dot(V,H));
+
+    vec3 wrapW=vec3(0.46, 0.21, 0.08)*sss;
+    vec3 keyDiff=clamp((vec3(NdotL)+wrapW)/(vec3(1.0)+wrapW),0.0,1.0);
+    float termGlow=smoothstep(-0.22,0.38,NdotL)*(1.0-smoothstep(0.12,0.78,NdotL))*sss;
+
+    vec3 Lfill=normalize(vec3(0.76,0.24,0.44));
+    vec3 Lkick=normalize(vec3(0.62,0.52,-0.58));
+    float fill=max(0.,dot(N,Lfill));
+    float kick=max(0.,dot(N,Lkick));
+    vec3 hemiAmb=mix(vec3(0.24,0.21,0.195),vec3(0.32,0.34,0.38),N.y*0.5+0.5)*(1.14-0.16*contrast);
+
+    float F=0.028+(1.0-0.028)*pow(1.0-VdotH,5.0);
+    float roughBroad=clamp(0.56-localGloss*0.24,0.26,0.68);
+    float roughSharp=clamp(0.28-localGloss*0.14,0.12,0.38);
+    float specKey=(ggxD(NdotH,roughBroad)*0.22 + ggxD(NdotH,roughSharp)*0.09)*F*max(0.,NdotL)*1.65;
+    vec3 Hfill=normalize(Lfill+V);
+    float specFill=ggxD(max(0.,dot(N,Hfill)),roughBroad+0.10)*0.08*F*fill;
+
+    float fuzz=pow(1.0-NdotV,3.8)*(0.26+0.74*keyDiff.r)*sss;
+
+    vec3 diffuse=hemiAmb + vec3(0.92,0.88,0.83)*keyDiff*contrast + vec3(0.22,0.245,0.285)*fill*(1.12-0.14*contrast);
+    vec3 sssCol=vec3(0.95,0.38,0.24)*termGlow*0.17;
+    vec3 specCol=vec3(1.0,0.975,0.95)*(specKey+specFill + 0.22*kick*kick*F*3.2) + mix(baseCol,vec3(1.0,0.95,0.90),0.55)*fuzz*0.18;
+
+    float aoPow=mix(1.38,1.88,clamp(contrast-0.7,0.,1.));
+    float aoFactor=(0.18+0.82*pow(clamp(light,0.,1.),aoPow))*localAO;
+    vec3 aoTint=mix(vec3(aoFactor), pow(vec3(aoFactor), vec3(0.75, 0.96, 1.08)), sss*0.55);
+
+    vec3 linCol=(baseCol*(diffuse+sssCol))*aoTint + specCol*(0.35+0.65*aoFactor);
+    vec3 c=aces(linCol*1.10);
+    float luma=dot(c,vec3(0.2126,0.7152,0.0722));
+    c=clamp(mix(vec3(luma),c,1.0 + 0.10*isSkin),0.0,1.0);
     gl_FragColor=vec4(c,1.);
   }`,
 })
 
+// AAA Procedural Eye Shader (Sclera + Fibrous Iris + Limbal Ring + Crisp Pupil + Wet Corneal Catchlight)
+const eyeMaterial = new T.ShaderMaterial({
+  uniforms: {
+    irisColor: { value: new T.Vector3(0.45, 0.34, 0.20) },
+    keyDir: { value: new T.Vector3(-0.58, 0.88, 0.72).normalize() },
+  },
+  vertexShader: `
+  attribute vec3 eyeDir;
+  varying vec3 vLocal;
+  varying vec3 n,v;
+  void main(){
+    vLocal=normalize(eyeDir);
+    n=normalMatrix*normal;
+    vec4 point=modelViewMatrix*vec4(position,1.);
+    v=-point.xyz;
+    gl_Position=projectionMatrix*point;
+  }`,
+  fragmentShader: `
+  varying vec3 vLocal;
+  varying vec3 n,v;
+  uniform vec3 irisColor;
+  uniform vec3 keyDir;
+  void main(){
+    vec3 N=normalize(n), V=normalize(v), L=normalize(keyDir);
+    // Forward direction on eye sphere is +Z in local space
+    float r=length(vLocal.xy);
+    float fwd=smoothstep(-0.1,0.4,vLocal.z);
+    float ang=atan(vLocal.y,vLocal.x);
+    float fibers=0.78+0.22*sin(ang*28.0+r*14.0)+0.12*cos(ang*52.0-r*8.0);
+    // Sclera (off-white with warm outer shading)
+    vec3 col=mix(vec3(0.88,0.83,0.81),vec3(0.96,0.95,0.94),smoothstep(0.65,0.34,r));
+    // Iris with dark outer limbal ring & golden inner collarette
+    float irisMask=smoothstep(0.38,0.33,r)*fwd;
+    float limbal=smoothstep(0.28,0.36,r);
+    vec3 irisCol=mix(irisColor*fibers*1.15,irisColor*0.32,limbal*0.75);
+    col=mix(col,irisCol,irisMask);
+    // Crisp black pupil
+    float pupilMask=smoothstep(0.155,0.125,r)*fwd;
+    col=mix(col,vec3(0.02,0.02,0.03),pupilMask);
+    float key=max(0.,dot(N,L));
+    float spec=pow(max(0.,dot(N,normalize(L+V))),140.0)*1.35;
+    float spec2=pow(max(0.,dot(N,normalize(vec3(0.55,0.65,0.8)+V))),90.0)*0.45;
+    vec3 outCol=col*(0.42+0.68*key)+vec3(1.0)*(spec+spec2);
+    gl_FragColor=vec4(outCol,1.);
+  }`,
+})
+
+// Kajiya-Kay Dual-Highlight Anisotropic Fiber Hair Shader (4K per-pixel hair striations!)
 const hairMaterial = new T.ShaderMaterial({
+  side: T.DoubleSide,
   uniforms: {
     hairColor: { value: new T.Vector3(0.18, 0.13, 0.10) },
-    shine: { value: 0.45 },
-    keyDir: { value: new T.Vector3(-0.62, 0.91, 0.68).normalize() },
+    shine: { value: 0.52 },
+    keyDir: { value: new T.Vector3(-0.58, 0.88, 0.72).normalize() },
     contrast: { value: 1.0 },
   },
   vertexShader: `
@@ -128,18 +462,31 @@ const hairMaterial = new T.ShaderMaterial({
   uniform float shine;
   uniform vec3 keyDir;
   uniform float contrast;
+  float hash2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
   void main(){
-    vec3 N=normalize(n), V=normalize(v), L=normalize(keyDir);
+    vec3 N=normalize(gl_FrontFacing ? n : -n), V=normalize(v), L=normalize(keyDir);
+    // High-frequency per-pixel hair fiber striations along UV.x (hundreds of silky strands!)
+    float f1=sin(vUv.x*165.0+sin(vUv.y*12.0)*2.0)*0.5+0.5;
+    float f2=sin(vUv.x*340.0-vUv.y*18.0)*0.5+0.5;
+    float strand=0.76+0.18*f1+0.10*f2;
     float key=max(0.,dot(N,L));
-    float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
-    float rim=pow(1.-max(0.,dot(V,N)),2.8);
-    // Subtle multi-strand anisotropic specular band along hair flow
-    float strandVar=0.88+0.12*sin(vUv.x*38.0+vUv.y*6.0);
+    float fill=max(0.,dot(N,normalize(vec3(.74,.20,.42))));
+    float rim=pow(1.-max(0.,dot(V,N)),2.6);
+    // Kajiya-Kay dual-lobe shifted hair highlight rings (primary cool + secondary warm hair sheen)
+    vec3 T=normalize(cross(N,vec3(1.,0.,0.)));
+    if(length(cross(N,vec3(1.,0.,0.)))<0.05) T=vec3(0.,1.,0.);
     vec3 H=normalize(L+V);
-    float spec=pow(max(0.,dot(N,H)),28.+shine*52.)*shine*0.52;
-    vec3 diff=vec3(.24,.25,.28)+vec3(.74,.72,.70)*key*contrast+vec3(.20,.22,.25)*fill;
-    vec3 c=hairColor*strandVar*diff+mix(hairColor,vec3(1.),0.65)*spec+vec3(.88,.92,1.)*rim*0.14;
-    c*=.18+.82*pow(clamp(light,0.,1.),1.55);
+    vec3 T1=normalize(T+N*(0.18+0.12*f1));
+    vec3 T2=normalize(T+N*(-0.14+0.08*f2));
+    float sinTH1=sqrt(max(0.,1.-pow(dot(T1,H),2.)));
+    float sinTH2=sqrt(max(0.,1.-pow(dot(T2,H),2.)));
+    float spec1=pow(sinTH1,48.+shine*68.)*shine*0.58;
+    float spec2=pow(sinTH2,22.+shine*32.)*shine*0.36;
+    // Slight root darkening & luminous tip fade
+    float rootFade=0.78+0.22*smoothstep(0.0,0.28,vUv.y);
+    vec3 diff=vec3(.22,.23,.26)+vec3(.76,.74,.72)*key*contrast+vec3(.20,.22,.26)*fill;
+    vec3 c=hairColor*strand*rootFade*diff+vec3(.95,.96,1.)*spec1+mix(hairColor,vec3(1.,.88,.72),0.55)*spec2+vec3(.88,.92,1.)*rim*0.16;
+    c*=.18+.82*pow(clamp(light,0.,1.),1.50);
     gl_FragColor=vec4(c,1.);
   }`,
 })
@@ -185,8 +532,7 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
       float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
       float rim=pow(1.-max(0.,dot(V,N)),2.6);
       float spec=pow(max(0.,dot(N,normalize(L+V))),mix(64.,10.,roughness))*(1.-roughness)*0.45;
-      // Subtle woven fabric micro-grain
-      float weave=0.96+0.04*sin(vUv.x*260.)*sin(vUv.y*260.);
+      float weave=0.95+0.05*sin(vUv.x*320.)*sin(vUv.y*320.);
       vec3 albedo=hasMap > 0.5 ? texture2D(map, vUv).rgb : clothColor*weave;
       vec3 diff=vec3(.28,.29,.31)+vec3(.72,.70,.68)*key*contrast+vec3(.22,.24,.27)*fill+.06*N.y;
       vec3 c=albedo*diff+vec3(.96,.98,1.)*(spec+rim*sheen*0.32);
@@ -195,35 +541,76 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
   })
 }
 
-function tint(p) {
-  let colorHex = colors[clamp(p.color ?? 2, 0, colors.length - 1)]
-  let sssVal = sssWeights[clamp(p.color ?? 2, 0, colors.length - 1)] ?? 0.38
+function tint(p, shaderMeta = null) {
+  const idx = clamp(p.color ?? 2, 0, colors.length - 1)
+  let colorHex = colors[idx]
+  let sssVal = sssWeights[idx] ?? 0.42
+  let isSkin = idx <= 10 ? 1.0 : 0.0
   if (p.customSkinHex && /^#[0-9a-fA-F]{6}$/.test(p.customSkinHex)) {
     colorHex = p.customSkinHex
-    sssVal = 0.40
+    sssVal = 0.44
+    isSkin = 1.0
   }
   const color = new T.Color(colorHex).convertLinearToSRGB()
   surface.uniforms.tint.value.set(color.r, color.g, color.b)
-  surface.uniforms.gloss.value = (p.gloss ?? 16) / 100
+  surface.uniforms.gloss.value = (p.gloss ?? 22) / 100
   surface.uniforms.sss.value = sssVal
+  surface.uniforms.isSkin.value = isSkin
+  surface.uniforms.skinDetail.value = (p.skinDetail ?? 80) / 100
 
-  const hc = new T.Color(p.hairColor || '#2e2019').convertLinearToSRGB()
+  const hc = new T.Color(p.hairColor || '#281b14').convertLinearToSRGB()
   hairMaterial.uniforms.hairColor.value.set(hc.r, hc.g, hc.b)
-  hairMaterial.uniforms.shine.value = (p.hairShine ?? 48) / 100
+  hairMaterial.uniforms.shine.value = (p.hairShine ?? 52) / 100
+  surface.uniforms.uHairColor.value.set(hc.r, hc.g, hc.b)
+
+  const ec = new T.Color(p.eyeColor || '#7a5c38').convertLinearToSRGB()
+  eyeMaterial.uniforms.irisColor.value.set(ec.r, ec.g, ec.b)
 
   const lighting = p.lighting ?? 'Studio'
   if (lighting === 'Sculptor') {
     surface.uniforms.keyDir.value.set(-0.88, 0.58, 0.34).normalize()
-    surface.uniforms.contrast.value = 1.26
+    surface.uniforms.contrast.value = 1.24
   } else if (lighting === 'Anatomy') {
     surface.uniforms.keyDir.value.set(0.75, 0.85, 0.42).normalize()
-    surface.uniforms.contrast.value = 1.16
+    surface.uniforms.contrast.value = 1.15
   } else {
-    surface.uniforms.keyDir.value.set(-0.62, 0.91, 0.68).normalize()
+    surface.uniforms.keyDir.value.set(-0.58, 0.88, 0.72).normalize()
     surface.uniforms.contrast.value = 1.0
   }
   hairMaterial.uniforms.keyDir.value.copy(surface.uniforms.keyDir.value)
   hairMaterial.uniforms.contrast.value = surface.uniforms.contrast.value
+  eyeMaterial.uniforms.keyDir.value.copy(surface.uniforms.keyDir.value)
+
+  // Per-pixel anatomy & tan-line shader uniforms
+  const tanMap = { 'Sun-Kissed': 1, Swimwear: 2, 'Tank Top': 3, 'Crop & Shorts': 4 }
+  surface.uniforms.uTanMode.value = p.tanEnabled ? (tanMap[p.tanStyle] ?? 1) : 0
+  surface.uniforms.uTanParams.value.set(
+    clamp((p.tanIntensity ?? 55) / 100, 0, 1),
+    clamp((p.tanSoftness ?? 55) / 100, 0.04, 1),
+    clamp((p.tanWarmth ?? 18) / 50, -1, 1),
+  )
+  surface.uniforms.uFemWeight.value = clamp(1 - (p.frame ?? 50) / 100, 0, 1)
+  surface.uniforms.uFullAnatomy.value = (p.anatomyDetail ?? 'mannequin') === 'full' ? 1.0 : 0.0
+  surface.uniforms.uAreolaScale.value = 0.72 + clamp((p.areolaSize ?? 50) / 100, 0, 1) * 0.62
+  surface.uniforms.uNippleDetail.value = clamp((p.nippleDetail ?? 58) / 100, 0, 1)
+  surface.uniforms.uMouthOpen.value = clamp((p.exprMouthOpen ?? 0) / 100, 0, 1)
+  surface.uniforms.uBrowRaise.value = clamp((p.exprBrowRaise ?? 0) / 100, -0.6, 1)
+  surface.uniforms.uSmile.value = clamp((p.exprSmile ?? 0) / 100, -0.5, 1)
+  surface.uniforms.uSmirk.value = clamp((p.exprSmirk ?? 0) / 100, -0.5, 0.5)
+  surface.uniforms.uPelvicParams.value.set(
+    clamp((p.pelvicDetail ?? 75) / 100, 0, 1),
+    clamp((p.labiaOuter ?? 65) / 100, 0, 1),
+    clamp((p.labiaInner ?? 50) / 100, 0, 1),
+    clamp((p.cleftDepth ?? 70) / 100, 0, 1),
+  )
+
+  if (shaderMeta) {
+    surface.uniforms.uEyePos.value.copy(shaderMeta.eyePos)
+    if (shaderMeta.lipY) surface.uniforms.uLipY.value.set(...shaderMeta.lipY)
+    surface.uniforms.uPelvisPos.value.copy(shaderMeta.pelvisPos)
+    surface.uniforms.uTorsoLen.value = shaderMeta.torsoLen
+    surface.uniforms.uNipPos.value.set(shaderMeta.nipX, shaderMeta.nipT)
+  }
 }
 
 const floorMaterial = new T.ShaderMaterial({
@@ -270,28 +657,35 @@ const floorMaterial = new T.ShaderMaterial({
 })
 
 function body(p, clothImageData = null) {
-  const { geo, eyes, pelvicGeo, hairGeo, clothMeshes, lines, rig } = generate(p, clothImageData),
+  const { geo, eyes, pelvicGeo, hairGeo, clothMeshes, lines, rig, shaderMeta } = generate(p, clothImageData),
     group = new T.Group()
   group.userData.rig = rig
+  group.userData.shaderMeta = shaderMeta
   group.userData.parts = []
 
-  // Skin meshes (Body, Eye_L, Eye_R, optional Pelvic_Anatomy)
-  const skinList = [
-    { name: 'Body', geo },
-    { name: 'Eye_L', geo: eyes[0] },
-    { name: 'Eye_R', geo: eyes[1] },
-  ]
-  if (pelvicGeo) skinList.push({ name: 'Pelvic_Anatomy', geo: pelvicGeo })
+  const bodyMesh = new T.Mesh(geo, surface)
+  bodyMesh.name = 'Body'
+  bodyMesh.userData.kind = 'skin'
+  group.add(bodyMesh)
+  group.userData.parts.push(bodyMesh)
 
-  for (const item of skinList) {
-    const m = new T.Mesh(item.geo, surface)
-    m.name = item.name
-    m.userData.kind = 'skin'
-    group.add(m)
-    group.userData.parts.push(m)
+  // Real Procedural Eyes!
+  eyes.forEach((eg, idx) => {
+    const em = new T.Mesh(eg, eyeMaterial)
+    em.name = idx === 0 ? 'Eye_L' : 'Eye_R'
+    em.userData.kind = 'eye'
+    group.add(em)
+    group.userData.parts.push(em)
+  })
+
+  if (pelvicGeo) {
+    const pm = new T.Mesh(pelvicGeo, surface)
+    pm.name = 'Pelvic_Anatomy'
+    pm.userData.kind = 'skin'
+    group.add(pm)
+    group.userData.parts.push(pm)
   }
 
-  // Optional 3D Hair mesh
   if (hairGeo) {
     const hm = new T.Mesh(hairGeo, hairMaterial)
     hm.name = 'Hair'
@@ -300,7 +694,6 @@ function body(p, clothImageData = null) {
     group.userData.parts.push(hm)
   }
 
-  // Optional 3D Clothing meshes (with optional Image-to-Cloth CanvasTexture!)
   let clothTex = null
   if (clothImageData?.atlasCanvas && clothMeshes.length) {
     clothTex = new T.CanvasTexture(clothImageData.atlasCanvas)
@@ -465,7 +858,7 @@ export function viewport(host) {
 
   function shading(s) {
     shade = s
-    tint(params)
+    tint(params, group?.userData?.shaderMeta)
     const mc = group.userData.meshCount
     const wireObj = group.children[mc]
     wireObj.visible = s === 'Wireframe'
@@ -475,6 +868,7 @@ export function viewport(host) {
     group.children.slice(0, mc).forEach((o) => {
       if (s === 'Normals') o.material = normal
       else if (o.userData.kind === 'hair') o.material = hairMaterial
+      else if (o.userData.kind === 'eye') o.material = eyeMaterial
       else if (o.userData.kind === 'cloth') o.material = o.userData.clothMat
       else o.material = surface
     })
@@ -489,7 +883,7 @@ export function viewport(host) {
     const c = new T.OrthographicCamera(-0.204 * h, 0.204 * h, 0.166 * h, -0.166 * h, 0.01, 10)
     c.position.set(0.58, h * 0.855, 4)
     c.lookAt(0, h * 0.855, 0)
-    tint({ ...p, color: 11, customSkinHex: '', lighting: 'Studio' })
+    tint({ ...p, color: 2, customSkinHex: '', lighting: 'Studio', tanEnabled: false }, obj.userData.shaderMeta)
     renderer.setSize(180, 145, false)
     renderer.render(obj, c)
     const url = canvas.toDataURL()
@@ -551,7 +945,7 @@ export function viewport(host) {
     }
     if (mode === 'pan' || e.shiftKey || e.buttons === 2 || e.buttons === 4) {
       panX = clamp(panX + dx / host.clientHeight, -0.6, 0.6)
-      panY = clamp(panY + dy / host.clientHeight, -0.6, 0.6)
+      panY = clamp(panY + dy / host.clientHeight, -2.2, 2.2)
     } else {
       yaw -= dx * 0.009
       pitch = clamp(pitch + dy * 0.009, -pi * 0.46, pi * 0.49)

@@ -28,7 +28,7 @@ import {
   Upload,
 } from 'lucide'
 import { initModel, clamp, bytes } from './geometry.js'
-import { viewport, colors, colorNames } from './view.js'
+import { viewport, colors, colorNames, EYE_COLORS } from './view.js'
 import { photoDialog } from './photo.js'
 import { save } from './export.js'
 import { HAIR_STYLES_FEMALE, HAIR_STYLES_MALE, HAIR_COLORS } from './hair.js'
@@ -374,19 +374,19 @@ const femalePresets = {
     muscle: 48,
     mass: 52,
     shoulders: -1,
-    waist: -14,
-    hips: 13,
+    waist: -10,
+    hips: 9,
     chest: 2,
     chestDepth: 5,
     abdomen: -4,
     pelvisDepth: 8,
-    ribTaper: 30,
-    hipCurve: 38,
+    ribTaper: 22,
+    hipCurve: 24,
     legs: 4,
     traps: 0,
     deltoids: 0,
     pecs: 0,
-    abs: 28,
+    abs: 16,
     lats: 0,
     glutes: 28,
     gluteLift: 22,
@@ -467,13 +467,13 @@ const femalePresets = {
     mass: 72,
     shoulders: 0,
     waist: -4,
-    hips: 14,
-    chest: 4,
+    hips: 10,
+    chest: 3,
     chestDepth: 6,
     abdomen: 3,
     pelvisDepth: 9,
     ribTaper: 14,
-    hipCurve: 42,
+    hipCurve: 28,
     legs: 0,
     traps: 0,
     deltoids: 0,
@@ -560,8 +560,8 @@ const poseDrawings = [
 ]
 
 const defaults = {
-  sex: 'female',
-  anatomyDetail: 'full',
+  sex: 'male',
+  anatomyDetail: 'mannequin',
   arms: 0,
   headSize: 0,
   neck: 0,
@@ -614,13 +614,15 @@ const defaults = {
   hairLength: 58,
   hairVolume: 55,
   hairShine: 50,
-  ...femalePresets['Game Heroine'],
+  ...malePresets.Athletic,
   ...poseBase,
-  ...poses.Contrapposto,
-  preset: 'Game Heroine',
-  pose: 'Contrapposto',
+  ...poses.Relaxed,
+  preset: 'Athletic',
+  pose: 'Relaxed',
+  eyeColor: '#7a5c38',
   color: 2, // Warm Peach realistic skin
   customSkinHex: '',
+  skinDetail: 78,
   gloss: 18,
   lighting: 'Studio',
   tanEnabled: false,
@@ -903,6 +905,17 @@ function panel() {
     slider('lipFullness', 'Lip fullness', -20, 35)
     slider('eyeSize', 'Eye size', -20, 25)
     slider('browRidge', 'Brow ridge', -20, 25)
+    add(
+      '<div class="hair-swatches" id="eyeSwatches" style="margin-top:6px">' +
+        EYE_COLORS.map(
+          (ec) =>
+            `<button style="--color:${ec.hex}" title="${ec.name} eyes" class="${(p.eyeColor || '#7a5c38').toLowerCase() === ec.hex.toLowerCase() ? 'active' : ''}"></button>`,
+        ).join('') +
+        '</div>',
+    )
+    el.querySelectorAll('#eyeSwatches button').forEach(
+      (b, i) => (b.onclick = () => change({ eyeColor: EYE_COLORS[i].hex })),
+    )
 
     title('Face expressions')
     pills(Object.keys(EXPRESSION_PRESETS), p.expressionPreset ?? 'Neutral', (v) =>
@@ -1061,6 +1074,7 @@ function panel() {
     slider('clothDepthRelief', 'Cloth 3D depth relief', 0, 100)
 
     title('Finish & lighting')
+    slider('skinDetail', '4K skin pore & texture detail', 0, 100)
     slider('gloss', 'Skin specular highlight')
     add(
       '<div class="choices" id="lightMode">' +
@@ -1231,7 +1245,7 @@ function photo(file) {
 }
 
 function loadBodyJson(data) {
-  if (!data || !['Mech3D Body 1', 'Mech3D Body 2', 'Mech3D Body 3'].includes(data.studio) || !data.body) {
+  if (!data || !['Mech3D Body 1', 'Mech3D Body 2', 'Mech3D Body 3', 'Mech3D Body 4'].includes(data.studio) || !data.body) {
     throw Error('Unsupported schema')
   }
   const v = { ...defaults }

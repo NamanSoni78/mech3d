@@ -27,7 +27,7 @@ export async function unpack(id) {
   return new Response(stream).arrayBuffer()
 }
 
-let quads, targets, bones, weights, ao, refine
+let quads, targets, bones, weights, ao, refine, jawWeight, mouthBagMask
 export async function initModel() {
   const data = await unpack('morphs')
   let off = 0
@@ -42,6 +42,75 @@ export async function initModel() {
   weights = get(Uint8Array, n * 4)
   ao = get(Uint8Array, n)
   refine = subdivision()
+  buildMouthTopologyMasks()
+}
+
+// Compute 100% topologically exact harmonic jawWeight & inner mouthBagMask on MakeHuman base quad mesh
+function buildMouthTopologyMasks() {
+  const adj = Array.from({ length: n }, () => [])
+  for (let i = 0; i < q; i++) {
+    const k = i * 4
+    for (let j = 0; j < 4; j++) {
+      const a = quads[k + j], b = quads[k + ((j + 1) % 4)]
+      if (!adj[a].includes(b)) adj[a].push(b)
+      if (!adj[b].includes(a)) adj[b].push(a)
+    }
+  }
+  const iEye = joints.indexOf('l-eye')
+  const iHead = joints.indexOf('head')
+  const basePos = (idx, c) => (targets[idx * 3 + c] + targets[stride * 4 + idx * 3 + c]) / 3000
+  const eyeY = basePos(n + iEye, 1)
+  const eyeZ = basePos(n + iEye, 2)
+  const headZ = basePos(n + iHead, 2)
+
+  // Exact midline lower lip/chin/lower-bag vs upper lip/palate/nose vertex indices in body.gz
+  const lowerSeeds = new Set([493, 494, 495, 496, 513, 523, 557, 574, 591, 608, 724, 733, 5162])
+  const upperSeeds = new Set([474, 468, 467, 466, 455, 520, 537, 554, 571, 588, 605, 622, 302, 312])
+  const fixed = new Float32Array(n).fill(-1)
+  for (let i = 0; i < n; i++) {
+    const x = basePos(i, 0), y = basePos(i, 1), z = basePos(i, 2)
+    const dy = y - eyeY
+    if (lowerSeeds.has(i)) fixed[i] = 1
+    else if (upperSeeds.has(i)) fixed[i] = 0
+    else if (dy > -0.50 || dy < -1.10 || z < headZ + 0.02 || Math.abs(x) > 0.62) fixed[i] = 0
+  }
+  let w = new Float32Array(n)
+  for (let i = 0; i < n; i++) w[i] = fixed[i] >= 0 ? fixed[i] : 0.5
+  let wn = new Float32Array(n)
+  for (let it = 0; it < 42; it++) {
+    for (let i = 0; i < n; i++) {
+      if (fixed[i] >= 0) { wn[i] = fixed[i]; continue }
+      const nb = adj[i]
+      let s = 0
+      for (let j = 0; j < nb.length; j++) s += w[nb[j]]
+      wn[i] = nb.length ? s / nb.length : w[i]
+    }
+    const tmp = w; w = wn; wn = tmp
+  }
+  jawWeight = w
+
+  // Topological BFS for true 3D inner mouth bag (stops strictly before outer lips so ZERO bleed!)
+  const bagSeeds = [537, 554, 557, 571, 574, 588, 591, 605, 608, 622, 625]
+  const bag = new Float32Array(n)
+  const qBfs = []
+  for (const s of bagSeeds) {
+    bag[s] = 1
+    qBfs.push([s, 0])
+  }
+  while (qBfs.length) {
+    const [u, d] = qBfs.shift()
+    if (d >= 7) continue
+    for (const v of adj[u]) {
+      if (bag[v] > 0) continue
+      const x = basePos(v, 0), y = basePos(v, 1), z = basePos(v, 2)
+      const dy = y - eyeY, dz = z - eyeZ
+      if (dz < 0.278 && dy < -0.34 && dy > -0.86 && Math.abs(x) < 0.28) {
+        bag[v] = d < 5 ? 1 : 0.55
+        qBfs.push([v, d + 1])
+      }
+    }
+  }
+  mouthBagMask = bag
 }
 
 function subdivision() {
@@ -118,18 +187,24 @@ const signed = (a) => (a < 0 ? [-a, 1 + a, 0] : [0, 1 - a, a])
 
 // Bust style modifiers for realistic female breast shaping
 const BUST_TYPES = {
-  Natural: { grav: 0.42, upper: 0.05, lateral: 0.12, sep: 0.0, lift: 0.0 },
-  Teardrop: { grav: 0.72, upper: -0.18, lateral: 0.18, sep: 0.08, lift: -0.06 },
-  Perky: { grav: 0.14, upper: 0.24, lateral: 0.04, sep: -0.04, lift: 0.14 },
-  Full: { grav: 0.35, upper: 0.38, lateral: 0.24, sep: -0.14, lift: 0.04 },
-  Athletic: { grav: 0.18, upper: 0.10, lateral: -0.05, sep: 0.12, lift: 0.10 },
+  Natural: { grav: 0.44, upper: 0.02, lateral: 0.14, sep: 0.02, lift: 0.0 },
+  Teardrop: { grav: 0.78, upper: -0.22, lateral: 0.20, sep: 0.08, lift: -0.08 },
+  Perky: { grav: 0.12, upper: 0.26, lateral: 0.04, sep: -0.06, lift: 0.16 },
+  Full: { grav: 0.34, upper: 0.42, lateral: 0.26, sep: -0.16, lift: 0.05 },
+  Athletic: { grav: 0.16, upper: 0.08, lateral: -0.06, sep: 0.14, lift: 0.12 },
 }
 
 function blend(p) {
   const pos = new Float32Array(stride)
-  const sex = clamp((p.frame ?? 50) / 100, 0, 1),
-    muscle = signed(((p.muscle ?? 50) - 50) / 50),
-    mass = signed(((p.mass ?? 50) - 50) / 50)
+  const sex = clamp((p.frame ?? 50) / 100, 0, 1)
+  const femWeight0 = 1 - sex
+  // Keep female muscle slider sleek & toned rather than inflating boxy male bulk
+  const rawMuscle = ((p.muscle ?? 50) - 50) / 50
+  const effMuscle = femWeight0 > 0.35 && rawMuscle > 0 ? rawMuscle * (1 - femWeight0 * 0.44) : rawMuscle
+  const muscle = signed(effMuscle)
+  const rawMass = ((p.mass ?? 50) - 50) / 50
+  const effMass = femWeight0 > 0.35 && rawMass > 0 ? rawMass * (1 - femWeight0 * 0.18) : rawMass
+  const mass = signed(effMass)
   for (let i = 0; i < stride; i++) pos[i] = targets[i] / 3000
   for (let k = 1; k < 18; k++) {
     const factor = ((k < 9 ? 1 - sex : sex) * muscle[Math.floor(k / 3) % 3] * mass[k % 3]) / 3000
@@ -145,11 +220,13 @@ function blend(p) {
   const neckY = pos[(n + 5) * 3 + 1],
     headY = pos[(n + 6) * 3 + 1],
     headZ = pos[(n + 6) * 3 + 2]
-  const eyeX = pos[(n + 7) * 3],
-    eyeY = pos[(n + 7) * 3 + 1],
-    eyeZ = pos[(n + 7) * 3 + 2]
-  const jawY = pos[(n + 9) * 3 + 1],
-    jawZ = pos[(n + 9) * 3 + 2]
+  const iEye = joints.indexOf('l-eye')
+  const iJaw = joints.indexOf('jaw')
+  const eyeX = pos[(n + iEye) * 3],
+    eyeY = pos[(n + iEye) * 3 + 1],
+    eyeZ = pos[(n + iEye) * 3 + 2]
+  const jawY = pos[(n + iJaw) * 3 + 1],
+    jawZ = pos[(n + iJaw) * 3 + 2]
   const lKneeY = pos[(n + 15) * 3 + 1],
     lAnkleY = pos[(n + 16) * 3 + 1],
     lUpperLegY = pos[(n + 14) * 3 + 1]
@@ -217,28 +294,55 @@ function blend(p) {
     const hipBand = bell(t - 0.01, 0.21) * torso
     const dx = (p.shoulders ?? 0) * 0.01
 
-    // Core proportions
+    // Core proportions (leaner lateral scaling on female torso so sliders refine silhouette instead of bulking)
+    const fLean = 1 - femWeight * 0.32
+    const chestEff = (p.chest ?? 0) * ((p.chest ?? 0) > 0 ? fLean : 1)
+    const shEff = dx * (dx > 0 ? fLean : 1)
     let nx =
       x *
         (1 +
-          0.01 * ((p.chest ?? 0) * chestBand + (p.waist ?? 0) * waistBand + (p.hips ?? 0) * hipBand) +
-          dx * bell(t - 0.98, 0.14) * torso) +
-      side * (arm * dx * shoulderX + leg * hipX * (p.hips ?? 0) * 0.01)
+          0.01 * (chestEff * chestBand + (p.waist ?? 0) * waistBand + (p.hips ?? 0) * hipBand) +
+          shEff * bell(t - 0.98, 0.14) * torso) +
+      side * (arm * shEff * shoulderX + leg * hipX * (p.hips ?? 0) * 0.01)
     let nz =
-      z * (1 + 0.009 * ((p.chest ?? 0) * chestBand + (p.waist ?? 0) * waistBand + (p.hips ?? 0) * hipBand))
+      z * (1 + 0.009 * (chestEff * chestBand + (p.waist ?? 0) * waistBand + (p.hips ?? 0) * hipBand))
 
-    // Female anatomical ribcage taper & hourglass iliac/trochanteric hip sweep
+    // Female anatomical ribcage taper, graceful back contour & hourglass iliac/trochanteric hip sweep
     if (!isJoint && ribTaperP !== 0) {
-      const ribBand = bell(t - 0.50, 0.15) * torso
-      nx *= 1 - ribTaperP * 0.14 * ribBand
-      nz = pelvisZ + (nz - pelvisZ) * (1 - ribTaperP * 0.10 * ribBand)
+      const ribBand = bell(t - 0.46, 0.16) * torso
+      nx *= 1 - ribTaperP * 0.115 * ribBand
+      nz = pelvisZ + (nz - pelvisZ) * (1 - ribTaperP * 0.042 * ribBand)
+    }
+    if (!isJoint && femWeight > 0.25) {
+      // Realistic biological feminine skeletal & soft-tissue silhouette
+      const shSoft = bell(t - 0.96, 0.15) * smoothstep(0.60, 1.65, ax) * (torso + arm * 0.68)
+      nx -= side * femWeight * 0.056 * shSoft
+      const trapSoft = bell(t - 1.05, 0.10) * bell(ax - 0.62, 0.48) * (torso + head * 0.16)
+      y -= femWeight * 0.038 * trapSoft
+      const neckSlim = bell((y - neckY) / len, 0.10) * (1 - arm - leg)
+      nx *= 1 - femWeight * 0.042 * neckSlim
+      const waistPinch = bell(t - 0.36, 0.15) * torso
+      nx *= 1 - femWeight * 0.034 * waistPinch
+      nz = pelvisZ + (nz - pelvisZ) * (1 - femWeight * 0.024 * waistPinch)
+      const femHipSweep = bell(t + 0.06, 0.19) * smoothstep(0.42, 1.35, ax) * (torso + leg * 0.78)
+      nx += side * femWeight * 0.046 * femHipSweep
+      const upperThighRound = bell(t + 0.24, 0.17) * smoothstep(0.28, 1.15, ax) * leg
+      nx += side * femWeight * 0.024 * upperThighRound
+      nz += femWeight * 0.024 * upperThighRound * (front * 0.45 + back * 0.85)
+      const upperBackTaper = bell(t - 0.68, 0.18) * smoothstep(0.60, 1.45, ax) * back * torso
+      nx -= side * femWeight * 0.048 * upperBackTaper
+      const lumbarArch = bell(t - 0.22, 0.14) * bell(ax, 1.15) * back * torso
+      nz += femWeight * 0.115 * lumbarArch
+      const femGlute = bell(t + 0.06, 0.15) * bell(ax - 0.50, 0.56) * back * (torso + leg * 0.55)
+      nz -= femWeight * 0.088 * femGlute
+      y += femWeight * 0.024 * femGlute * smoothstep(pelvis - 0.9, pelvis + 0.1, y)
     }
     if (!isJoint && hipCurveP !== 0) {
       // Smoothly fills hip-dip and rounds lateral pelvis & upper outer thigh
-      const hipSweep = bell(t + 0.08, 0.16) * smoothstep(0.45, 1.35, ax) * (torso + leg * 0.75)
-      nx += side * hipCurveP * 0.34 * hipSweep
-      // Subtle lower-back curve into rounded iliac fullness
-      nz -= hipCurveP * 0.12 * bell(t + 0.05, 0.15) * back * torso
+      const hipSweep = bell(t + 0.08, 0.17) * smoothstep(0.42, 1.35, ax) * (torso + leg * 0.78)
+      nx += side * hipCurveP * 0.38 * hipSweep
+      // Rounded lower-back transition into iliac & upper glute fullness
+      nz -= hipCurveP * 0.14 * bell(t + 0.05, 0.15) * back * torso
     }
 
     // Front/back depth proportions
@@ -338,142 +442,190 @@ function blend(p) {
         nz += pecAmount * 0.44 * pecX * pecY * shelf
       }
 
-      // Realistic Female Bust / Breast Anatomical Sculpting (aligned to exact MakeHuman bust apex x=0.96, t=0.755)
-      const bustDelta = bustSizeP - 0.34 * femWeight
-      const bustStrength = femWeight * 0.88 + 0.12
+      // AAA Female Bust Anatomical Sculpting (Full Rounded Teardrop Dome — ZERO pointy cone!)
+      const bustDelta = bustSizeP - 0.28 * femWeight
+      const bustStrength = femWeight * 0.94 + 0.06
       if (
         (Math.abs(bustDelta) > 0.005 ||
           Math.abs(bustLiftP) > 0.005 ||
           Math.abs(bustSepP) > 0.005 ||
           Math.abs(bustUpperP) > 0.005 ||
-          Math.abs(bustLateralP) > 0.005) &&
+          Math.abs(bustLateralP) > 0.005 ||
+          femWeight > 0.35) &&
         front > 0.05 &&
         torso > 0.2
       ) {
-        const cx = 0.94 + bustSepP * 0.24
-        const cy = 0.755 + bustLiftP * 0.058 - Math.max(0, bustSizeP - 0.35) * 0.032 * bustGravityP
-        const radX = 0.56 + Math.max(0, bustSizeP) * 0.20 + Math.max(0, bustLateralP) * 0.10
-        const radY = 0.118 + Math.max(0, bustSizeP) * 0.042
+        const cx = 0.96 + bustSepP * 0.18 + Math.max(0, bustSizeP - 0.45) * 0.04
+        const cy = 0.752 + bustLiftP * 0.048 - Math.max(0, bustSizeP - 0.28) * 0.042 * bustGravityP
+        const radX = 0.74 + Math.max(0, bustSizeP) * 0.24 + Math.max(0, bustLateralP) * 0.12
+        const radY = 0.162 + Math.max(0, bustSizeP) * 0.056
         const dxB = (ax - cx) / radX
         const dyB = (t - cy) / radY
-        const r2 = dxB * dxB + dyB * dyB
-        if (r2 < 5.8) {
-          const lobe = Math.exp(-0.5 * r2) * torso * front * smoothstep(0.04, 0.22, ax)
-          // Teardrop anatomical profile: smooth upper-pole transition + fuller lower-pole teardrop belly
-          const lowerFull = smoothstep(0.35, -0.72, dyB)
-          const upperFull = smoothstep(-0.15, 0.85, dyB)
-          const lateralFull = smoothstep(-0.2, 0.95, dxB)
-          const medialCleavage = smoothstep(0.3, -0.85, dxB) * smoothstep(0.10, 0.28, ax)
+        const asymY = dyB < 0 ? dyB * 0.88 : dyB * 1.05
+        const r2 = dxB * dxB + asymY * asymY
+        if (r2 < 5.5) {
+          const sternumClear = smoothstep(0.02, 0.15, ax)
+          const domeCore = r2 < 2.25 ? Math.pow(Math.max(0, 1 - r2 / 2.25), 0.76) : 0
+          const softSkirt = Math.exp(-0.46 * r2)
+          const dome = (0.76 * domeCore + 0.24 * softSkirt) * torso * front * sternumClear
+          const lowerFull = smoothstep(0.32, -0.72, dyB)
+          const upperFull = smoothstep(-0.12, 0.85, dyB)
+          const lateralFull = smoothstep(-0.15, 0.95, dxB)
+          const medialCleavage = smoothstep(0.35, -0.85, dxB) * smoothstep(0.08, 0.26, ax) * smoothstep(-0.75, 0.65, dyB)
 
+          const roundBoost = femWeight * 0.16 * domeCore * torso * front * sternumClear
           const proj =
-            bustDelta *
-            0.96 *
+            (bustDelta * 0.88 * dome + roundBoost) *
             bustStrength *
-            lobe *
-            (0.84 + 0.36 * lowerFull * bustGravityP + 0.14 * medialCleavage)
+            (0.84 + 0.34 * lowerFull * (0.42 + 0.58 * bustGravityP) + 0.18 * medialCleavage)
+
+          const underTuck =
+            bell(dyB + 1.15, 0.32) * bell(dxB, 0.80) * Math.max(0, bustSizeP) * (0.35 + 0.55 * bustGravityP) * torso * front * sternumClear
+
           nz +=
             proj +
-            bustUpperP * 0.36 * lobe * upperFull * bustStrength +
-            Math.max(0, bustSizeP) * 0.12 * medialCleavage * lobe * bustStrength
+            bustUpperP * 0.30 * dome * upperFull * bustStrength +
+            Math.max(0, bustSizeP) * 0.14 * medialCleavage * dome * bustStrength -
+            underTuck * 0.042 * bustStrength
 
-          // Realistic gravity hang vs lift
           y +=
-            (-Math.max(0, bustDelta) * 0.42 * bustGravityP + bustLiftP * 0.44) * lobe * bustStrength
+            (-Math.max(0, bustDelta) * 0.36 * bustGravityP * (0.62 + 0.38 * lowerFull) + bustLiftP * 0.38) *
+            dome *
+            bustStrength
 
-          // Natural lateral fullness & separation
           nx +=
             side *
-            (bustSepP * 0.26 + bustLateralP * 0.28 * lateralFull + Math.max(0, bustDelta) * 0.16) *
-            lobe *
+            (bustSepP * 0.20 + bustLateralP * 0.22 * lateralFull - Math.max(0, bustSizeP) * 0.06 * medialCleavage) *
+            dome *
             bustStrength
         }
       }
 
-      // Mons pubis fullness
+      // Mons pubis anatomical mound
       if (monsP !== 0 && front > 0.1 && torso > 0.2) {
-        const monsMask = bell(t + 0.10, 0.085) * bell(ax, 0.48) * front * torso
-        nz += monsP * 0.28 * monsMask
+        const monsMask = bell(t + 0.105, 0.082) * bell(ax, 0.44) * front * torso
+        nz += monsP * 0.34 * monsMask
       }
 
-      // Face Shape & Facial Expressions (anchored to exact eye/jaw/head landmarks)
+      // Face Shape & AAA FACS Facial Expressions (aligned to exact measured MakeHuman landmarks)
+      // Measured female landmarks: Brow dy=+0.131, Eye -0.005, NoseTip -0.323, UpperLip -0.486, Seam -0.535, LowerLip -0.590, Corner -0.543 ax=0.21, Chin -0.822
       if (head > 0.35 && y > neckY + 0.15) {
-        const fFront = smoothstep(headZ - 0.15, eyeZ + 0.15, z)
-        const dyEye = y - eyeY // nose ~ -0.33, mouth ~ -0.535, chin ~ -0.87
+        const fFront = smoothstep(headZ - 0.18, eyeZ + 0.08, z)
+        const dyEye = y - eyeY
+
+        // Feminine craniofacial refinement
+        if (femWeight > 0.30) {
+          const fw = femWeight
+          const fJaw = bell(dyEye + 0.66, 0.22) * smoothstep(0.14, 0.52, ax) * head
+          nx -= side * fw * 0.068 * fJaw
+          const fChin = bell(dyEye + 0.82, 0.12) * bell(ax, 0.22) * fFront * head
+          nx *= 1 - fw * 0.06 * fChin
+          y += fw * 0.022 * fChin
+          const fCheek = bell(dyEye + 0.19, 0.14) * bell(ax - 0.40, 0.17) * fFront * head
+          nx += side * fw * 0.036 * fCheek
+          nz += fw * 0.042 * fCheek
+          const fNose = bell(dyEye + 0.26, 0.15) * bell(ax, 0.12) * fFront * head
+          nx *= 1 - fw * 0.09 * fNose
+          nz -= fw * 0.022 * fNose
+          const fLip = bell(dyEye + 0.608, 0.068) * bell(ax, 0.18) * fFront * head
+          nz += fw * 0.036 * fLip
+        }
 
         // Jaw width & taper
         if (jawWidthP !== 0) {
-          const jawMask = bell(dyEye + 0.68, 0.22) * smoothstep(0.18, 0.55, ax) * head
-          nx += side * jawWidthP * 0.20 * jawMask
+          const jawMask = bell(dyEye + 0.66, 0.22) * smoothstep(0.16, 0.54, ax) * head
+          nx += side * jawWidthP * 0.22 * jawMask
         }
         // Chin projection & length
         if (chinShapeP !== 0) {
-          const chinMask = bell(dyEye + 0.86, 0.14) * bell(ax, 0.24) * fFront * head
-          nz += chinShapeP * 0.14 * chinMask
-          y -= chinShapeP * 0.08 * chinMask
+          const chinMask = bell(dyEye + 0.822, 0.14) * bell(ax, 0.24) * fFront * head
+          nz += chinShapeP * 0.16 * chinMask
+          y -= chinShapeP * 0.09 * chinMask
         }
         // Cheekbones (zygomatic arch)
         if (cheekP !== 0) {
-          const cheekMask = bell(dyEye + 0.22, 0.15) * bell(ax - 0.44, 0.18) * fFront * head
-          nx += side * cheekP * 0.12 * cheekMask
-          nz += cheekP * 0.10 * cheekMask
+          const cheekMask = bell(dyEye + 0.20, 0.15) * bell(ax - 0.42, 0.18) * fFront * head
+          nx += side * cheekP * 0.14 * cheekMask
+          nz += cheekP * 0.12 * cheekMask
         }
         // Nose bridge & tip
         if (noseP !== 0) {
-          const noseMask = bell(dyEye + 0.26, 0.16) * bell(ax, 0.15) * fFront * head
-          nz += noseP * 0.14 * noseMask
-          nx += side * noseP * 0.04 * bell(dyEye + 0.33, 0.09) * bell(ax - 0.09, 0.08) * fFront * head
+          const noseMask = bell(dyEye + 0.26, 0.16) * bell(ax, 0.14) * fFront * head
+          nz += noseP * 0.16 * noseMask
+          nx += side * noseP * 0.05 * bell(dyEye + 0.323, 0.09) * bell(ax - 0.09, 0.08) * fFront * head
         }
-        // Lip fullness
+        // Lip fullness (distinct upper + lower vermilion plumpness)
         if (lipFullP !== 0) {
-          const lipMask = bell(dyEye + 0.535, 0.075) * bell(ax, 0.22) * fFront * head
-          nz += lipFullP * 0.095 * lipMask
-          y += (dyEye > -0.535 ? 1 : -1) * lipFullP * 0.025 * lipMask
+          const lipMask = bell(dyEye + 0.608, 0.078) * bell(ax, 0.21) * fFront * head
+          nz += lipFullP * 0.12 * lipMask
+          y += (dyEye > -0.608 ? 1 : -1) * lipFullP * 0.032 * lipMask
         }
-        // Eye socket & brow ridge
+        // Eye aperture & brow ridge
         if (eyeSizeP !== 0) {
-          const eyeMask = bell(dyEye, 0.10) * bell(ax - eyeX, 0.14) * fFront * head
-          y += Math.sign(dyEye) * eyeSizeP * 0.032 * eyeMask
+          const eyeMask = bell(dyEye + 0.005, 0.095) * bell(ax - eyeX, 0.14) * fFront * head
+          y += Math.sign(dyEye + 0.005) * eyeSizeP * 0.042 * eyeMask
         }
         if (browRidgeP !== 0) {
-          const browMask = bell(dyEye - 0.16, 0.09) * bell(ax - 0.24, 0.24) * fFront * head
-          nz += browRidgeP * 0.085 * browMask
+          const browMask = bell(dyEye - 0.135, 0.085) * bell(ax - 0.25, 0.24) * fFront * head
+          nz += browRidgeP * 0.095 * browMask
         }
 
-        // EXPRESSIONS
-        // 1. Smile / Frown + Asymmetric Smirk
+        // FACS EXPRESSIONS aligned to exact MakeHuman 3D lips (seam = -0.608, upper = -0.548, lower = -0.678)
+        // 1. Smile / Frown + Asymmetric Smirk (Zygomaticus Major + Risorius + Cheek Apple)
         const sideSmile = exprSmile + exprSmirk * side
         if (Math.abs(sideSmile) > 0.01) {
-          const cornerMask = bell(dyEye + 0.535, 0.10) * bell(ax - 0.21, 0.11) * fFront * head
-          const cheekLift = bell(dyEye + 0.24, 0.16) * bell(ax - 0.36, 0.18) * fFront * head
-          y += sideSmile * 0.095 * cornerMask + Math.max(0, sideSmile) * 0.048 * cheekLift
-          nx += side * sideSmile * 0.055 * cornerMask
-          nz -= sideSmile * 0.045 * cornerMask
-          nz += Math.max(0, sideSmile) * 0.052 * cheekLift
+          const cornerMask = bell(dyEye + 0.615, 0.095) * bell(ax - 0.21, 0.12) * fFront * head
+          const lipSpread = bell(dyEye + 0.615, 0.075) * smoothstep(0.04, 0.20, ax) * smoothstep(0.38, 0.24, ax) * fFront * head
+          const cheekApple = bell(dyEye + 0.25, 0.14) * bell(ax - 0.31, 0.14) * fFront * head
+          const nasoCrease = bell(dyEye + 0.45, 0.085) * bell(ax - 0.23, 0.055) * fFront * head
+          y += sideSmile * 0.092 * cornerMask + Math.max(0, sideSmile) * 0.042 * cheekApple
+          nx += side * sideSmile * (0.052 * cornerMask + 0.024 * lipSpread)
+          nz -= sideSmile * 0.046 * cornerMask
+          nz += Math.max(0, sideSmile) * (0.058 * cheekApple - 0.028 * nasoCrease)
         }
-        // 2. Mouth Open (drops lower lip & jaw cleanly)
-        if (exprMouthOpen > 0.01) {
-          const lowerLip = smoothstep(-0.51, -0.57, dyEye) * smoothstep(-1.05, -0.68, dyEye) * bell(ax, 0.34) * fFront * head
-          const jawDrop = smoothstep(-0.56, -0.82, dyEye) * bell(ax, 0.48) * fFront * head
-          y -= exprMouthOpen * (0.14 * lowerLip + 0.11 * jawDrop)
-          nz -= exprMouthOpen * 0.055 * jawDrop
-        }
-        // 3. Brow Raise (+) / Fierce Furrow (-)
-        if (Math.abs(exprBrowRaise) > 0.01) {
-          const innerBrow = bell(dyEye - 0.15, 0.09) * bell(ax - 0.14, 0.12) * fFront * head
-          const outerBrow = bell(dyEye - 0.16, 0.09) * bell(ax - 0.34, 0.13) * fFront * head
-          y += exprBrowRaise * (0.075 * innerBrow + 0.055 * outerBrow)
-          if (exprBrowRaise < 0) {
-            // Pull inner brows together for intense/fierce focus
-            nx -= side * (-exprBrowRaise) * 0.032 * innerBrow
-            nz += (-exprBrowRaise) * 0.035 * innerBrow
+        // 2. Mouth Open (100% Exact Topological Harmonic jawWeight[i] TMJ Hinge — works on Male & Female!)
+        if (exprMouthOpen > 0.01 && !isJoint) {
+          const jw = jawWeight ? jawWeight[i] : 0
+          if (jw > 0.002) {
+            const pivotY = eyeY - 0.28
+            const pivotZ = headZ - 0.08
+            const ang = exprMouthOpen * 0.22 * jw
+            const cA = Math.cos(ang), sA = Math.sin(ang)
+            const ryJ = y - pivotY, rzJ = nz - pivotZ
+            y = pivotY + ryJ * cA - rzJ * sA
+            nz = pivotZ + ryJ * sA + rzJ * cA
+          }
+          if (jw < 0.05) {
+            const uLip = bell(dyEye + 0.56, 0.048) * smoothstep(0.24, 0.05, ax) * fFront * head
+            y += exprMouthOpen * 0.022 * uLip
           }
         }
-        // 4. Eye Squint / Wink softness
+        // 3. Brow Raise (+) / Fierce Glabella Furrow (-) — Strictly above eyelids (ZERO eye popping!)
+        if (Math.abs(exprBrowRaise) > 0.01) {
+          const aboveLid = smoothstep(0.088, 0.132, dyEye)
+          const innerBrow = bell(dyEye - 0.165, 0.068) * bell(ax - 0.15, 0.12) * aboveLid * fFront * head
+          const outerBrow = bell(dyEye - 0.175, 0.068) * bell(ax - 0.33, 0.13) * aboveLid * fFront * head
+          const forehead = bell(dyEye - 0.29, 0.10) * bell(ax - 0.22, 0.24) * aboveLid * fFront * head
+          y += exprBrowRaise * (0.095 * innerBrow + 0.078 * outerBrow + 0.032 * forehead)
+          if (exprBrowRaise < 0) {
+            const fStr = -exprBrowRaise
+            const glabella = bell(dyEye - 0.145, 0.062) * bell(ax, 0.085) * aboveLid * fFront * head
+            nx -= side * fStr * 0.055 * innerBrow
+            nz += fStr * (0.055 * innerBrow - 0.038 * glabella)
+          }
+        }
+        // 4. Eye Squint (+) / Gentle Wide-Eye (-) — NEVER pulls lower lid down off eyeball!
         if (Math.abs(exprEyeSquint) > 0.01) {
-          const upperLid = bell(dyEye - 0.055, 0.055) * bell(ax - eyeX, 0.13) * fFront * head
-          const lowerLid = bell(dyEye + 0.055, 0.055) * bell(ax - eyeX, 0.13) * fFront * head
-          y -= exprEyeSquint * 0.036 * upperLid
-          y += exprEyeSquint * 0.030 * lowerLid
+          const upperLid = bell(dyEye - 0.046, 0.032) * bell(ax - eyeX, 0.13) * fFront * head
+          const lowerLid = bell(dyEye + 0.048, 0.034) * bell(ax - eyeX, 0.13) * fFront * head
+          if (exprEyeSquint > 0) {
+            y -= exprEyeSquint * 0.034 * upperLid
+            y += exprEyeSquint * 0.038 * lowerLid
+            nz += exprEyeSquint * 0.018 * lowerLid
+          } else {
+            // Surprised wide-eye: only gently lift upper lid slightly, keep lower lid hugging eye!
+            y += Math.min(0.016, -exprEyeSquint * 0.045) * upperLid
+          }
         }
       }
     }
@@ -533,6 +685,7 @@ function applyHighResAnatomyAndSkin(
   armMaskSmooth,
   legMaskSmooth,
   headMaskSmooth,
+  mouthBagSmooth,
   J,
   p,
   mat,
@@ -596,12 +749,15 @@ function applyHighResAnatomyAndSkin(
   const bSpine = getBasis(mat[1])
   const bTorso = getBasis(mat[2])
 
-  // Nipple coordinates aligned precisely to bust apex
-  const nipX = femWeight > 0.5 ? 0.96 + bustSep * 0.24 + Math.max(0, bustSize - 0.35) * 0.14 : 0.94
-  const nipT =
-    femWeight > 0.5
-      ? 0.745 + bustLift * 0.055 - Math.max(0, bustSize - 0.35) * 0.048 * bustGravity
-      : 0.715
+  // Lock (nipX, nipT) directly to MakeHuman's EXACT native female nipple vertex cluster (v8453/8454/8455) in restSmooth!
+  let nipX = 0.94
+  let nipT = 0.715
+  if (femWeight > 0.40 && count > 8455) {
+    const nx0 = (Math.abs(restSmooth[8453 * 3]) + Math.abs(restSmooth[8454 * 3]) + Math.abs(restSmooth[8455 * 3])) / 3
+    const ny0 = (restSmooth[8453 * 3 + 1] + restSmooth[8454 * 3 + 1] + restSmooth[8455 * 3 + 1]) / 3
+    nipX = nx0
+    nipT = (ny0 - pelY) / len
+  }
 
   for (let i = 0; i < count; i++) {
     const k = i * 3
@@ -622,72 +778,17 @@ function applyHighResAnatomyAndSkin(
       tg = 1.0,
       tb = 1.0
 
-    // --- A. NATURAL ANATOMICAL MICRO-TONE (lips, cheeks, areolas, pelvic warmth) ---
-    if (hMask > 0.35 && rz > headZ) {
-      const dyEye = ry - eyeY
-      const fFront = smoothstep(headZ, eyeZ + 0.12, rz)
-      // Subtle natural lip rosy tint
-      const lipT = bell(dyEye + 0.535, 0.052) * bell(ax, 0.18) * fFront * hMask
-      if (lipT > 0.02) {
-        tr *= 1 + 0.06 * lipT
-        tg *= 1 - 0.14 * lipT
-        tb *= 1 - 0.13 * lipT
-      }
-      // Very subtle cheek warmth
-      const cheekT = bell(dyEye + 0.22, 0.16) * bell(ax - 0.38, 0.18) * fFront * hMask * (0.4 + 0.6 * femWeight)
-      if (cheekT > 0.02) {
-        tr *= 1 + 0.035 * cheekT
-        tg *= 1 - 0.035 * cheekT
-        tb *= 1 - 0.03 * cheekT
-      }
+    // --- A. EXACT TOPOLOGICAL 3D INNER MOUTH BAG SHADING ---
+    const bagW = mouthBagSmooth ? mouthBagSmooth[i] : 0
+    if (bagW > 0.05) {
+      const b = clamp(bagW, 0, 1)
+      tr *= 1 - 0.72 * b
+      tg *= 1 - 0.88 * b
+      tb *= 1 - 0.86 * b
+      occ[i] = clamp(occ[i] - 115 * b, 32, 255)
     }
 
-    // --- B. SUN-KISSED / UNDER-CLOTH TAN-LINE BODY GRADIENT ---
-    if (tanOn && tanInt > 0.01) {
-      let covered = 0 // 0 = sun-kissed exposed skin, 1 = lighter under-cloth skin
-      const edgeW = 0.018 + tanSoft * 0.14
-      if (tanStyle === 'Sun-Kissed') {
-        // Organic sun-kissed gradient: upper shoulders, outer arms, back, face, shins warmer;
-        // inner torso, under-arms, and pelvic zone softly lighter
-        const pelSoft = smoothstep(0.28, -0.10, t) * bell(ax, 1.35) * (tMask + lMask * 0.3)
-        const chestSoft = bell(t - 0.68, 0.18) * bell(ax, 1.1) * front * tMask * 0.55
-        const innerLimb = (1 - smoothstep(0.6, 1.5, ax)) * (aMask * 0.4 + lMask * 0.35)
-        covered = clamp(pelSoft * 0.85 + chestSoft + innerLimb * 0.4, 0, 1)
-      } else if (tanStyle === 'Swimwear') {
-        // Realistic bikini / swim-brief tan line with adjustable feathering
-        const botTop = 0.04
-        const botZone = smoothstep(botTop + edgeW, botTop - edgeW, t) * smoothstep(-0.36, -0.26, t) * (1 - smoothstep(0.65, 1.35, lMask))
-        const highCut = front > 0.5 ? smoothstep(0.55 + (t + 0.28) * 3.4 + edgeW * 3, 0.55 + (t + 0.28) * 3.4 - edgeW * 3, ax) : 1
-        let topZone = 0
-        if (femWeight > 0.35) {
-          const cupT = smoothstep(0.57 - edgeW, 0.57 + edgeW, t) * smoothstep(0.84 + edgeW, 0.84 - edgeW, t)
-          const cupX = smoothstep(0.14 - edgeW * 2, 0.14 + edgeW * 2, ax) * smoothstep(1.48 + edgeW * 2, 1.48 - edgeW * 2, ax)
-          const strap = smoothstep(0.80, 0.85, t) * smoothstep(1.03, 0.99, t) * bell(ax - 0.62, 0.11 + edgeW)
-          const backBand = back * smoothstep(0.62 - edgeW, 0.62 + edgeW, t) * smoothstep(0.72 + edgeW, 0.72 - edgeW, t)
-          topZone = clamp(Math.max(front * cupT * cupX, front * strap, backBand) * tMask, 0, 1)
-        }
-        covered = clamp(Math.max(botZone * highCut, topZone), 0, 1)
-      } else if (tanStyle === 'Tank Top') {
-        // Tank top + shorts tan line (arms, shoulders, neck, lower legs sun-kissed; torso & upper thighs lighter)
-        const torsoCov = smoothstep(1.02 + edgeW, 1.02 - edgeW, t) * smoothstep(-0.46 - edgeW, -0.46 + edgeW, t) * (1 - smoothstep(0.22, 0.45, aMask))
-        const neckScoop = front * smoothstep(0.85, 0.92, t) * smoothstep(0.68, 0.45, ax)
-        covered = clamp(torsoCov * (1 - neckScoop), 0, 1)
-      } else {
-        // Crop & Shorts
-        const cropCov = smoothstep(1.02, 0.98, t) * smoothstep(0.46 - edgeW, 0.46 + edgeW, t) * (1 - smoothstep(0.28, 0.5, aMask))
-        const shortCov = smoothstep(0.16 + edgeW, 0.16 - edgeW, t) * smoothstep(-0.54 - edgeW, -0.54 + edgeW, t)
-        covered = clamp(Math.max(cropCov, shortCov), 0, 1)
-      }
-
-      // Exposed skin gets warm golden sun-kissed tan; covered skin stays visibly lighter/softer!
-      const exposed = 1 - covered
-      const tanAmt = exposed * tanInt
-      const paleLift = covered * tanInt * 0.14
-      // Warm golden-bronze shift on exposed skin
-      tr *= 1 - tanAmt * (0.14 - tanWarmth * 0.06) + paleLift * 1.02
-      tg *= 1 - tanAmt * (0.24 - tanWarmth * 0.02) + paleLift * 1.04
-      tb *= 1 - tanAmt * (0.34 + tanWarmth * 0.06) + paleLift * 1.06
-    }
+    // (4K per-pixel Sun-Kissed / Tan-Line gradients are now computed in view.js fragment shader)
 
     // --- C. HIGH-RES ANATOMICAL SCULPTING ---
     if (tMask >= 0.12) {
@@ -710,37 +811,33 @@ function applyHighResAnatomyAndSkin(
       // 2. Chest / Cleavage / Inframammary Fold / Areola & Nipple Detail
       if (t > 0.50 && t < 0.88 && front > 0.25) {
         basis = bTorso
-        // Sternal cleft / cleavage valley
-        const sternal = bell(ax, 0.14) * bell(t - 0.73, 0.10) * front * tMask
-        const cleftFactor = 0.35 * muscleNorm + 0.62 * bustSize * femWeight + 0.42 * pecShelf
-        dz -= sternal * 0.085 * cleftFactor
-        aoDelta -= sternal * 20 * cleftFactor
+        // Soft sternal cleavage valley (natural, no harsh vertical ribcage trench)
+        const sternal = bell(ax, 0.14) * bell(t - 0.75, 0.085) * front * tMask
+        const cleftFactor = 0.30 * muscleNorm * (1 - femWeight * 0.6) + 0.35 * bustSize * femWeight + 0.38 * pecShelf
+        dz -= sternal * 0.024 * cleftFactor
+        aoDelta -= sternal * 4.5 * cleftFactor
 
-        // Inframammary crease (under-bust fold) or male lower pec shelf
+        // Natural inframammary crease (under-bust fold) or male lower pec shelf
         const creaseT =
           femWeight > 0.5
-            ? 0.625 + bustLift * 0.045 - Math.max(0, bustSize - 0.32) * 0.048 * bustGravity
+            ? nipT - 0.115 - Math.max(0, bustSize - 0.35) * 0.022
             : 0.645
+        const creaseX = femWeight > 0.5 ? nipX * 0.95 : 0.88
         const creaseMask =
-          bell(t - creaseT, 0.022) * bell(ax - 0.88, 0.48) * smoothstep(0.14, 0.38, ax) * front * tMask
-        const creaseStr = femWeight > 0.5 ? 0.42 + bustSize * 1.15 : 0.25 + pecShelf * 0.88 + muscleNorm * 0.4
-        dz -= creaseMask * 0.056 * creaseStr
-        aoDelta -= creaseMask * 20 * creaseStr
+          bell(t - creaseT, 0.024) * bell(ax - creaseX, 0.44) * smoothstep(0.14, 0.36, ax) * front * tMask
+        const creaseStr = femWeight > 0.5 ? 0.25 + bustSize * 0.65 : 0.25 + pecShelf * 0.88 + muscleNorm * 0.4
+        dz -= creaseMask * 0.018 * creaseStr
+        aoDelta -= creaseMask * 4.5 * creaseStr
 
-        // Areola & Nipple sculpting + subtle natural rosy-warm pigment
+        // Areola & Nipple 3D sculpting locked dead-center to measured (nipX, nipT)
         if (nippleDetail > 0.01) {
-          const dNip = Math.hypot((ax - nipX) / (0.21 * areolaScale), (t - nipT) / (0.048 * areolaScale))
-          if (dNip < 3.6) {
+          const dNip = Math.hypot((ax - nipX) / (0.175 * areolaScale), (t - nipT) / (0.040 * areolaScale))
+          if (dNip < 3.4) {
             const areola = Math.exp(-0.5 * dNip * dNip) * front * tMask
-            const pap = Math.exp(-0.5 * (dNip * 2.05) * (dNip * 2.05)) * front * tMask
-            const sz = femWeight > 0.5 ? 0.062 + bustSize * 0.028 : 0.038
-            dz += (areola * 0.36 + pap * 0.64) * sz * nippleDetail
-            aoDelta -= (areola - pap) * 9 * nippleDetail
-            // Natural subtle pigment tint on areola
-            const pig = clamp(areola * (0.45 + 0.45 * nippleDetail), 0, 0.85)
-            tr *= 1 - 0.04 * pig
-            tg *= 1 - 0.17 * pig
-            tb *= 1 - 0.18 * pig
+            const pap = Math.exp(-0.5 * (dNip * 2.15) * (dNip * 2.15)) * front * tMask
+            const sz = femWeight > 0.5 ? 0.052 + bustSize * 0.022 : 0.034
+            dz += (areola * 0.30 + pap * 0.70) * sz * nippleDetail
+            aoDelta -= (areola - pap) * 5 * nippleDetail
           }
         }
       }
@@ -765,78 +862,90 @@ function applyHighResAnatomyAndSkin(
             tMask
           const tendinous =
             (bell(t - 0.42, 0.016) + bell(t - 0.28, 0.016)) * bell(ax - 0.31, 0.26) * front * tMask
-          dz += (bellies * 0.088 - lineaAlba * 0.062 - lineaSemilunaris * 0.052 - tendinous * 0.044) * absStrength
-          aoDelta -= (lineaAlba * 20 + lineaSemilunaris * 18 + tendinous * 14) * absStrength
+          const fSoft = 1 - femWeight * 0.84
+          const fBlock = 1 - femWeight * 0.92
+          dz += (bellies * 0.082 * fSoft - lineaAlba * 0.052 * (0.45 + 0.55 * fSoft) - lineaSemilunaris * 0.048 * (0.55 + 0.45 * fSoft) - tendinous * 0.044 * fBlock) * absStrength
+          aoDelta -= (lineaAlba * 14 * (0.45 + 0.55 * fSoft) + lineaSemilunaris * 14 * (0.55 + 0.45 * fSoft) + tendinous * 12 * fBlock) * absStrength
         }
       }
 
-      // 4. Back Spinal Furrow, Sacral Dimples (Dimples of Venus) & Gluteal Cleft
-      if (back > 0.22) {
+      // 4. AAA Back Anatomy: Scapulae, Spinal Furrow, Dimples of Venus, Glute Shelf & Infragluteal Fold
+      if (back > 0.20) {
+        // Delicate scapulae (shoulder blade) ridges & inter-scapular hollow
+        if (t > 0.58 && t < 0.94) {
+          basis = bTorso
+          const scapRidge = bell(ax - 0.68, 0.22) * bell(t - 0.77, 0.095) * back * tMask
+          const scapHollow = bell(ax, 0.24) * bell(t - 0.76, 0.11) * back * tMask
+          const scapStr = 0.45 + 0.40 * muscleNorm + 0.35 * femWeight
+          dz += (-scapRidge * 0.046 + scapHollow * 0.036) * scapStr
+          aoDelta -= scapHollow * 14 * scapStr
+        }
+        // Smooth spinal furrow & erector spinae columns
         if (t > 0.04 && t < 0.94) {
           basis = t > 0.45 ? bTorso : bSpine
-          const spineFurrow = bell(ax, 0.13) * smoothstep(0.04, 0.2, t) * smoothstep(0.96, 0.82, t) * back * tMask
-          const erector = bell(ax - 0.38, 0.18) * bell(t - 0.42, 0.28) * back * tMask
-          const spineStr = 0.45 + 0.55 * muscleNorm
-          dz += (spineFurrow * 0.068 - erector * 0.048) * spineStr
-          aoDelta -= spineFurrow * 22 * spineStr
+          const spineFurrow = bell(ax, 0.125) * smoothstep(0.04, 0.18, t) * smoothstep(0.95, 0.80, t) * back * tMask
+          const erector = bell(ax - 0.35, 0.17) * bell(t - 0.38, 0.26) * back * tMask
+          const spineStr = 0.55 + 0.55 * muscleNorm + 0.25 * femWeight
+          dz += (spineFurrow * 0.082 - erector * 0.052) * spineStr
+          aoDelta -= spineFurrow * 26 * spineStr
         }
-        // Sacral dimples (Dimples of Venus) on lower back
+        // Crisp Sacral Dimples (Dimples of Venus) on lower back
         if (t > 0.04 && t < 0.22) {
           basis = bPelvis
-          const dimple = bell(ax - 0.38, 0.09) * bell(t - 0.12, 0.032) * back * tMask * (0.4 + 0.6 * femWeight)
-          dz += dimple * 0.035
-          aoDelta -= dimple * 14
+          const dimple = bell(ax - 0.36, 0.085) * bell(t - 0.12, 0.030) * back * tMask * (0.35 + 0.75 * femWeight)
+          dz += dimple * 0.048
+          aoDelta -= dimple * 20
         }
-        // Gluteal cleft & infragluteal fold
-        if (t > -0.28 && t < 0.10) {
+        // Gluteal cleft, rounded upper-glute transition & clean infragluteal fold
+        if (t > -0.28 && t < 0.12) {
           basis = bPelvis
-          const gluteCleft = bell(ax, 0.105) * bell(t + 0.07, 0.105) * back * tMask
-          const gluteFold = bell(t + 0.195, 0.025) * bell(ax - 0.56, 0.38) * back * tMask
-          const gluteBoost = 1 + clamp((p.glutes ?? 0) / 40, -0.3, 0.6)
-          dz += (gluteCleft * 0.088 + gluteFold * 0.062) * gluteBoost
-          aoDelta -= (gluteCleft * 30 + gluteFold * 24) * gluteBoost
+          const gluteCleft = bell(ax, 0.105) * bell(t + 0.07, 0.11) * back * tMask
+          const gluteFold = bell(t + 0.198, 0.026) * bell(ax - 0.56, 0.38) * back * tMask
+          const gluteBoost = 1 + clamp((p.glutes ?? 0) / 36, -0.3, 0.75)
+          dz += (gluteCleft * 0.105 + gluteFold * 0.078) * gluteBoost
+          aoDelta -= (gluteCleft * 34 + gluteFold * 28) * gluteBoost
         }
       }
 
-      // 5. Inguinal V-Crease (iliac crest down to pubic symphysis)
-      if (inguinalCrease > 0.02 && t > -0.22 && t < 0.16 && front > 0.15) {
+      // 5. Inguinal V-Crease (iliac crest sweeping down to pubic symphysis)
+      if (inguinalCrease > 0.02 && t > -0.24 && t < 0.16 && front > 0.15) {
         basis = bPelvis
-        const lineT = -0.20 + (ax - 0.22) * 0.34
+        const lineT = -0.20 + (ax - 0.22) * 0.35
         const ingMask =
-          bell(t - lineT, 0.048) * smoothstep(0.22, 0.38, ax) * smoothstep(1.08, 0.80, ax) * front * tMask
-        dz -= ingMask * 0.026 * inguinalCrease
-        aoDelta -= ingMask * 9 * inguinalCrease
+          bell(t - lineT, 0.044) * smoothstep(0.20, 0.36, ax) * smoothstep(1.08, 0.78, ax) * front * tMask
+        dz -= ingMask * 0.042 * inguinalCrease
+        aoDelta -= ingMask * 16 * inguinalCrease
       }
 
-      // 6. Female Pelvic / Intimate Anatomical Sculpting (Mons, Outer Labia Majora, Inner Labia, Pudendal Cleft)
-      if (t > -0.35 && t < -0.02 && ax < 0.64 && rz > pelZ - 0.48 && (labiaOuter > 0.01 || cleftDepth > 0.01)) {
+      // 6. AAA Female Pelvic / Intimate Anatomical Sculpting (Smooth Mons Pubis + Natural Under-Curving Labia)
+      if (t > -0.36 && t < -0.05 && ax < 0.62 && rz > pelZ - 0.48 && (labiaOuter > 0.01 || cleftDepth > 0.01)) {
         basis = bPelvis
-        const zone = smoothstep(-0.34, -0.26, t) * smoothstep(-0.04, -0.14, t) * tMask
-        // Rounded bilateral outer labia majora framing the midline
-        const outerMound = bell(ax - 0.125, 0.068) * smoothstep(0.025, 0.065, ax) * zone
-        // Subtle inner labia contour right beside the cleft
-        const innerRidge = bell(ax - 0.048, 0.024) * smoothstep(0.01, 0.03, ax) * smoothstep(-0.30, -0.22, t) * smoothstep(-0.10, -0.17, t) * tMask
-        // Midline pudendal cleft
-        const cleft = bell(ax, 0.036) * zone
-        // Outer labiocrural fold (between labia and inner thigh)
-        const outerFold = bell(ax - 0.23, 0.042) * zone
+        const monsSmooth = bell(t + 0.135, 0.052) * bell(ax, 0.34) * front * tMask
+        dz += monsSmooth * 0.055 * (0.4 + 0.6 * labiaOuter)
+        const zone = smoothstep(-0.35, -0.26, t) * smoothstep(-0.155, -0.215, t) * tMask
+        const outerMound = bell(ax - 0.112, 0.062) * smoothstep(0.020, 0.058, ax) * zone
+        const innerRidge =
+          bell(ax - 0.042, 0.020) *
+          smoothstep(0.008, 0.026, ax) *
+          smoothstep(-0.32, -0.24, t) *
+          smoothstep(-0.18, -0.22, t) *
+          tMask
+        const cleft = bell(ax, 0.030) * zone
+        const outerFold = bell(ax - 0.215, 0.038) * zone
 
         const forwardBias = smoothstep(-0.25, 0.55, rz - pelZ)
-        const downBias = 1 - forwardBias * 0.45
+        const downBias = 1 - forwardBias * 0.35
 
         dz +=
-          (outerMound * 0.098 * labiaOuter + innerRidge * 0.038 * labiaInner - cleft * 0.112 * cleftDepth - outerFold * 0.028 * labiaOuter) *
+          (outerMound * 0.112 * labiaOuter +
+            innerRidge * 0.048 * labiaInner -
+            cleft * 0.115 * cleftDepth -
+            outerFold * 0.036 * labiaOuter) *
           (0.32 + 0.68 * forwardBias)
         dy +=
-          (-outerMound * 0.078 * labiaOuter - innerRidge * 0.032 * labiaInner + cleft * 0.095 * cleftDepth) *
+          (-outerMound * 0.092 * labiaOuter - innerRidge * 0.038 * labiaInner + cleft * 0.105 * cleftDepth) *
           downBias
-        aoDelta -= cleft * 48 * cleftDepth + outerFold * 18 * labiaOuter
-
-        // Subtle warm natural mucosal tone inside inner cleft
-        const cleftTint = clamp((cleft * 0.7 + innerRidge * 0.5) * cleftDepth, 0, 0.75)
-        tr *= 1 - 0.02 * cleftTint
-        tg *= 1 - 0.14 * cleftTint
-        tb *= 1 - 0.15 * cleftTint
+        aoDelta -= cleft * 26 * cleftDepth + outerFold * 14 * labiaOuter
       }
 
       if (dx !== 0 || dy !== 0 || dz !== 0) {
@@ -853,6 +962,7 @@ function applyHighResAnatomyAndSkin(
     skinTint[k + 1] = clamp(tg, 0.40, 1.35)
     skinTint[k + 2] = clamp(tb, 0.35, 1.35)
   }
+  return { nipX, nipT }
 }
 
 // Completely rebuilt, flush-connected, anatomically sculpted Male Pelvic Mesh (ZERO cylinder look, ZERO gap!)
@@ -911,13 +1021,9 @@ function buildMalePelvicMesh(restPos, J, p, pelvisMat, scale, floor, correction)
   const tints = []
   const indices = []
 
-  // Sun-kissed tan match: under-cloth pelvic zone gets subtle matching tint
-  const tanOn = !!p.tanEnabled
-  const tanInt = clamp((p.tanIntensity ?? 52) / 100, 0, 1)
-  const paleLift = tanOn ? tanInt * 0.14 : 0
-  const baseTr = 1 + paleLift * 1.02
-  const baseTg = 1 + paleLift * 1.04
-  const baseTb = 1 + paleLift * 1.06
+  const baseTr = 1.0
+  const baseTg = 1.0
+  const baseTb = 1.0
 
   function addLoft(rings, segs, pointFn, occFn, tintFn) {
     const baseIdx = verts.length / 3
@@ -1093,6 +1199,7 @@ function buildMalePelvicMesh(restPos, J, p, pelvisMat, scale, floor, correction)
     () => [baseTr * 0.98, baseTg * 0.95, baseTb * 0.94],
   )
 
+  const restVerts = new Float32Array(verts)
   const v = new V()
   for (let i = 0; i < verts.length; i += 3) {
     v.set(verts[i], verts[i + 1], verts[i + 2]).applyMatrix4(pelvisMat).multiplyScalar(scale)
@@ -1107,6 +1214,8 @@ function buildMalePelvicMesh(restPos, J, p, pelvisMat, scale, floor, correction)
   g.setAttribute('position', new BufferAttribute(new Float32Array(verts), 3))
   g.setAttribute('occlusion', new BufferAttribute(new Float32Array(occs), 1))
   g.setAttribute('skinTint', new BufferAttribute(new Float32Array(tints), 3))
+  g.setAttribute('restPos', new BufferAttribute(restVerts, 3))
+  g.setAttribute('limbMask', new BufferAttribute(new Float32Array((verts.length / 3) * 2), 2))
   g.setIndex(indices)
   g.computeVertexNormals()
   return g
@@ -1253,8 +1362,9 @@ export function generate(p, clothImageData = null) {
   const correction = p.pose === 'Relaxed' ? ((p.height ?? 175) * 0.01) / (top - floor) : 1
   for (let i = 0; i < P.length; i++) P[i] = (P[i] - (i % 3 === 1 ? floor : 0)) * correction
 
-  // Apply high-resolution anatomical sculpting + per-vertex skin-tone & sun-kissed tan-line gradient
-  applyHighResAnatomyAndSkin(
+  // Apply high-resolution anatomical sculpting + micro-tint
+  const mouthBagSmooth = mouthBagMask ? refine.smooth(mouthBagMask, 1) : null
+  const { nipX, nipT } = applyHighResAnatomyAndSkin(
     P,
     occ,
     skinTint,
@@ -1263,6 +1373,7 @@ export function generate(p, clothImageData = null) {
     armMaskSmooth,
     legMaskSmooth,
     headMaskSmooth,
+    mouthBagSmooth,
     J,
     p,
     mat,
@@ -1290,9 +1401,18 @@ export function generate(p, clothImageData = null) {
   const rig = names.map(jointPoint)
   rig[1] = jointPoint('spine-4', 1)
 
+  const vCount = P.length / 3
+  const limbMask = new Float32Array(vCount * 2)
+  for (let i = 0; i < vCount; i++) {
+    limbMask[i * 2] = armMaskSmooth[i]
+    limbMask[i * 2 + 1] = legMaskSmooth[i]
+  }
+
   geo.setAttribute('position', new BufferAttribute(P, 3))
   geo.setAttribute('occlusion', new BufferAttribute(occ, 1))
   geo.setAttribute('skinTint', new BufferAttribute(skinTint, 3))
+  geo.setAttribute('restPos', new BufferAttribute(restSmooth, 3))
+  geo.setAttribute('limbMask', new BufferAttribute(limbMask, 2))
   geo.setIndex(new BufferAttribute(refine.faces, 1))
   geo.computeVertexNormals()
 
@@ -1314,18 +1434,22 @@ export function generate(p, clothImageData = null) {
     clothImageData,
   )
 
+  // Procedural Eye spheres rotated to match head orientation (so iris/pupil tracks head turn & nod!)
+  const headRotMat = new M().extractRotation(mat[3])
   const eyes = ['l-eye', 'r-eye'].map((name) => {
     const center = jointPoint(name, 3)
-    const source = new SphereGeometry(0.148 * scale * correction * (1 + (p.headSize ?? 0) * 0.01), 32, 20)
+    const source = new SphereGeometry(0.148 * scale * correction * (1 + (p.headSize ?? 0) * 0.01), 36, 24)
     source.deleteAttribute('uv')
     const g = mergeVertices(source)
     source.dispose()
+    g.computeVertexNormals()
+    const eyeDirArr = new Float32Array(g.attributes.normal.array)
+    g.applyMatrix4(headRotMat)
     g.translate(...center.toArray())
     const vc = g.attributes.position.count
-    g.setAttribute('occlusion', new BufferAttribute(new Float32Array(vc).fill(195), 1))
-    // Subtle natural eye tint (clean sclera/iris studio neutral)
-    const et = new Float32Array(vc * 3)
-    for (let i = 0; i < vc * 3; i++) et[i] = 1.0
+    g.setAttribute('eyeDir', new BufferAttribute(eyeDirArr, 3))
+    g.setAttribute('occlusion', new BufferAttribute(new Float32Array(vc).fill(210), 1))
+    const et = new Float32Array(vc * 3).fill(1.0)
     g.setAttribute('skinTint', new BufferAttribute(et, 3))
     return g
   })
@@ -1334,7 +1458,16 @@ export function generate(p, clothImageData = null) {
   lines.setAttribute('position', geo.attributes.position)
   lines.setIndex(new BufferAttribute(refine.wire, 1))
 
-  return { geo, eyes, pelvicGeo, hairGeo, clothMeshes, lines, rig }
+  const shaderMeta = {
+    eyePos: J['l-eye'].clone(),
+      lipY: [pos[466 * 3 + 1] - J['l-eye'].y, pos[495 * 3 + 1] - J['l-eye'].y],
+    pelvisPos: J.pelvis.clone(),
+    torsoLen: J['l-shoulder'].y - J.pelvis.y,
+    nipX,
+    nipT,
+  }
+
+  return { geo, eyes, pelvicGeo, hairGeo, clothMeshes, lines, rig, shaderMeta }
 }
 
 export function skinAttributes(count, eyeEndCount = null, pelvicEndCount = null) {
