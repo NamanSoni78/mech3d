@@ -1,47 +1,68 @@
 import * as T from 'three'
 import { generate, clamp } from './geometry.js'
+import { CLOTH_FABRICS } from './cloth.js'
+
 const pi = Math.PI
+
+// 12 realistic human skin tones (Fitzpatrick I-VI) + 4 studio sculpt clays
 export const colors = [
-  '#d7d9d6', // Porcelain Clay
-  '#e6c8b2', // Fair Skin
-  '#d5b092', // Sandstone / Warm Peach
-  '#c49773', // Olive Tan
-  '#a87556', // Terracotta / Bronze
-  '#7b503f', // Deep Umber
-  '#636e7c', // Graphite Clay
-  '#b0cfbf', // Jade Clay
-  '#7bb4d4', // Glacier Clay
-  '#c4acdd', // Lilac Clay
+  '#f2dfd3', // 0: Porcelain Ivory
+  '#edd0bd', // 1: Fair Rose
+  '#e4be9f', // 2: Warm Peach
+  '#d8ac89', // 3: Sunlit Sand
+  '#cca07a', // 4: Golden Olive
+  '#be8d66', // 5: Honey Tan
+  '#ad7952', // 6: Warm Caramel
+  '#966341', // 7: Rich Bronze
+  '#7c4f35', // 8: Deep Chestnut
+  '#613c29', // 9: Warm Espresso
+  '#482c20', // 10: Deep Ebony
+  '#d8d6d2', // 11: Studio Clay (Light)
+  '#9aa3ad', // 12: Sculptor Gray
+  '#636e7c', // 13: Graphite Clay
+  '#b0cfbf', // 14: Jade Clay
+  '#7bb4d4', // 15: Glacier Clay
 ]
+
 export const colorNames = [
-  'Porcelain',
-  'Fair Skin',
+  'Porcelain Ivory',
+  'Fair Rose',
   'Warm Peach',
-  'Olive Tan',
-  'Bronze',
-  'Deep Umber',
+  'Sunlit Sand',
+  'Golden Olive',
+  'Honey Tan',
+  'Warm Caramel',
+  'Rich Bronze',
+  'Deep Chestnut',
+  'Warm Espresso',
+  'Deep Ebony',
+  'Studio Clay',
+  'Sculptor Gray',
   'Graphite',
-  'Jade',
-  'Glacier',
-  'Lilac',
+  'Jade Clay',
+  'Glacier Clay',
 ]
-// Subsurface wrap weight per swatch (skin tones get warm subtle SSS wrap; neutral clays stay clean museum clay)
-const sssWeights = [0.08, 0.36, 0.42, 0.40, 0.38, 0.34, 0.05, 0.08, 0.08, 0.08]
+
+// Subsurface wrap weight per swatch (realistic skin gets rich warm SSS; clays stay crisp matte)
+const sssWeights = [0.38, 0.42, 0.44, 0.44, 0.42, 0.42, 0.40, 0.38, 0.36, 0.34, 0.30, 0.08, 0.06, 0.05, 0.08, 0.08]
 
 const surface = new T.ShaderMaterial({
   uniforms: {
     tint: { value: new T.Vector3() },
     gloss: { value: 0.2 },
-    sss: { value: 0.1 },
+    sss: { value: 0.4 },
     keyDir: { value: new T.Vector3(-0.62, 0.91, 0.68).normalize() },
     contrast: { value: 1.0 },
   },
   vertexShader: `
   attribute float occlusion;
+  attribute vec3 skinTint;
   varying float light;
+  varying vec3 vTint;
   varying vec3 n,v;
   void main(){
     light=occlusion/255.;
+    vTint=skinTint;
     n=normalMatrix*normal;
     vec4 point=modelViewMatrix*vec4(position,1.);
     v=-point.xyz;
@@ -49,6 +70,7 @@ const surface = new T.ShaderMaterial({
   }`,
   fragmentShader: `
   varying float light;
+  varying vec3 vTint;
   varying vec3 n,v;
   uniform vec3 tint;
   uniform float gloss;
@@ -61,39 +83,147 @@ const surface = new T.ShaderMaterial({
     float NdotL=dot(N,L);
     float key=max(0.,NdotL);
     // Warm subsurface wrap in terminator for lifelike anatomical form
-    float wrap=max(0.,(NdotL+0.35)/1.35);
-    float sssBand=smoothstep(0.,0.55,wrap)*(1.-smoothstep(0.25,0.95,key))*sss;
+    float wrap=max(0.,(NdotL+0.36)/1.36);
+    float sssBand=smoothstep(0.,0.56,wrap)*(1.-smoothstep(0.24,0.95,key))*sss;
     float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
     float rim=pow(1.-max(0.,dot(V,N)),3.0);
     float kick=max(0.,dot(N,normalize(vec3(.68,.48,-.55))));
     float spec=pow(max(0.,dot(N,normalize(L+V))),18.+gloss*72.);
     vec3 amb=vec3(.27,.286,.31)*(1.18-0.18*contrast);
     vec3 diffuse=amb+vec3(.70,.685,.655)*key*contrast+vec3(.20,.225,.26)*fill*(1.15-0.15*contrast)+.075*N.y;
-    vec3 sssTint=vec3(.88,.34,.22)*sssBand*0.32;
-    vec3 c=tint*(diffuse+sssTint)+vec3(.96,.98,1.)*(spec*(.028+gloss*.28)+.36*kick*kick+rim*.11);
+    vec3 sssTint=vec3(.90,.33,.20)*sssBand*0.35;
+    vec3 baseCol=tint*vTint;
+    vec3 c=baseCol*(diffuse+sssTint)+vec3(.96,.98,1.)*(spec*(.028+gloss*.28)+.34*kick*kick+rim*.10);
     float aoPow=mix(1.55,2.05,clamp(contrast-0.7,0.,1.));
     c*=.10+.90*pow(clamp(light,0.,1.),aoPow);
     gl_FragColor=vec4(c,1.);
   }`,
 })
 
+const hairMaterial = new T.ShaderMaterial({
+  uniforms: {
+    hairColor: { value: new T.Vector3(0.18, 0.13, 0.10) },
+    shine: { value: 0.45 },
+    keyDir: { value: new T.Vector3(-0.62, 0.91, 0.68).normalize() },
+    contrast: { value: 1.0 },
+  },
+  vertexShader: `
+  attribute float occlusion;
+  varying float light;
+  varying vec2 vUv;
+  varying vec3 n,v;
+  void main(){
+    light=occlusion/255.;
+    vUv=uv;
+    n=normalMatrix*normal;
+    vec4 point=modelViewMatrix*vec4(position,1.);
+    v=-point.xyz;
+    gl_Position=projectionMatrix*point;
+  }`,
+  fragmentShader: `
+  varying float light;
+  varying vec2 vUv;
+  varying vec3 n,v;
+  uniform vec3 hairColor;
+  uniform float shine;
+  uniform vec3 keyDir;
+  uniform float contrast;
+  void main(){
+    vec3 N=normalize(n), V=normalize(v), L=normalize(keyDir);
+    float key=max(0.,dot(N,L));
+    float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
+    float rim=pow(1.-max(0.,dot(V,N)),2.8);
+    // Subtle multi-strand anisotropic specular band along hair flow
+    float strandVar=0.88+0.12*sin(vUv.x*38.0+vUv.y*6.0);
+    vec3 H=normalize(L+V);
+    float spec=pow(max(0.,dot(N,H)),28.+shine*52.)*shine*0.52;
+    vec3 diff=vec3(.24,.25,.28)+vec3(.74,.72,.70)*key*contrast+vec3(.20,.22,.25)*fill;
+    vec3 c=hairColor*strandVar*diff+mix(hairColor,vec3(1.),0.65)*spec+vec3(.88,.92,1.)*rim*0.14;
+    c*=.18+.82*pow(clamp(light,0.,1.),1.55);
+    gl_FragColor=vec4(c,1.);
+  }`,
+})
+
+function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
+  const fab = CLOTH_FABRICS[fabricName] ?? CLOTH_FABRICS.Cotton
+  const col = new T.Color(hexColor || '#2a3342').convertLinearToSRGB()
+  return new T.ShaderMaterial({
+    side: T.DoubleSide,
+    uniforms: {
+      clothColor: { value: new T.Vector3(col.r, col.g, col.b) },
+      roughness: { value: fab.roughness },
+      sheen: { value: fab.sheen },
+      hasMap: { value: mapTexture ? 1.0 : 0.0 },
+      map: { value: mapTexture },
+      keyDir: { value: surface.uniforms.keyDir.value },
+      contrast: { value: surface.uniforms.contrast.value },
+    },
+    vertexShader: `
+    varying vec2 vUv;
+    varying vec3 n,v;
+    void main(){
+      vUv=uv;
+      n=normalMatrix*normal;
+      vec4 point=modelViewMatrix*vec4(position,1.);
+      v=-point.xyz;
+      gl_Position=projectionMatrix*point;
+    }`,
+    fragmentShader: `
+    varying vec2 vUv;
+    varying vec3 n,v;
+    uniform vec3 clothColor;
+    uniform float roughness;
+    uniform float sheen;
+    uniform float hasMap;
+    uniform sampler2D map;
+    uniform vec3 keyDir;
+    uniform float contrast;
+    void main(){
+      vec3 N=normalize(gl_FrontFacing ? n : -n);
+      vec3 V=normalize(v), L=normalize(keyDir);
+      float key=max(0.,dot(N,L));
+      float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
+      float rim=pow(1.-max(0.,dot(V,N)),2.6);
+      float spec=pow(max(0.,dot(N,normalize(L+V))),mix(64.,10.,roughness))*(1.-roughness)*0.45;
+      // Subtle woven fabric micro-grain
+      float weave=0.96+0.04*sin(vUv.x*260.)*sin(vUv.y*260.);
+      vec3 albedo=hasMap > 0.5 ? texture2D(map, vUv).rgb : clothColor*weave;
+      vec3 diff=vec3(.28,.29,.31)+vec3(.72,.70,.68)*key*contrast+vec3(.22,.24,.27)*fill+.06*N.y;
+      vec3 c=albedo*diff+vec3(.96,.98,1.)*(spec+rim*sheen*0.32);
+      gl_FragColor=vec4(c,1.);
+    }`,
+  })
+}
+
 function tint(p) {
-  const idx = clamp(p.color ?? 0, 0, colors.length - 1)
-  const color = new T.Color(colors[idx]).convertLinearToSRGB()
+  let colorHex = colors[clamp(p.color ?? 2, 0, colors.length - 1)]
+  let sssVal = sssWeights[clamp(p.color ?? 2, 0, colors.length - 1)] ?? 0.38
+  if (p.customSkinHex && /^#[0-9a-fA-F]{6}$/.test(p.customSkinHex)) {
+    colorHex = p.customSkinHex
+    sssVal = 0.40
+  }
+  const color = new T.Color(colorHex).convertLinearToSRGB()
   surface.uniforms.tint.value.set(color.r, color.g, color.b)
-  surface.uniforms.gloss.value = (p.gloss ?? 12) / 100
-  surface.uniforms.sss.value = sssWeights[idx] ?? 0.1
+  surface.uniforms.gloss.value = (p.gloss ?? 16) / 100
+  surface.uniforms.sss.value = sssVal
+
+  const hc = new T.Color(p.hairColor || '#2e2019').convertLinearToSRGB()
+  hairMaterial.uniforms.hairColor.value.set(hc.r, hc.g, hc.b)
+  hairMaterial.uniforms.shine.value = (p.hairShine ?? 48) / 100
+
   const lighting = p.lighting ?? 'Studio'
   if (lighting === 'Sculptor') {
     surface.uniforms.keyDir.value.set(-0.88, 0.58, 0.34).normalize()
-    surface.uniforms.contrast.value = 1.28
+    surface.uniforms.contrast.value = 1.26
   } else if (lighting === 'Anatomy') {
     surface.uniforms.keyDir.value.set(0.75, 0.85, 0.42).normalize()
-    surface.uniforms.contrast.value = 1.18
+    surface.uniforms.contrast.value = 1.16
   } else {
     surface.uniforms.keyDir.value.set(-0.62, 0.91, 0.68).normalize()
     surface.uniforms.contrast.value = 1.0
   }
+  hairMaterial.uniforms.keyDir.value.copy(surface.uniforms.keyDir.value)
+  hairMaterial.uniforms.contrast.value = surface.uniforms.contrast.value
 }
 
 const floorMaterial = new T.ShaderMaterial({
@@ -139,15 +269,62 @@ const floorMaterial = new T.ShaderMaterial({
  }`,
 })
 
-function body(p) {
-  const { geo, eyes, pelvicGeo, lines, rig } = generate(p),
+function body(p, clothImageData = null) {
+  const { geo, eyes, pelvicGeo, hairGeo, clothMeshes, lines, rig } = generate(p, clothImageData),
     group = new T.Group()
   group.userData.rig = rig
-  const meshGeos = [geo, ...eyes]
-  if (pelvicGeo) meshGeos.push(pelvicGeo)
-  group.userData.meshCount = meshGeos.length
+  group.userData.parts = []
+
+  // Skin meshes (Body, Eye_L, Eye_R, optional Pelvic_Anatomy)
+  const skinList = [
+    { name: 'Body', geo },
+    { name: 'Eye_L', geo: eyes[0] },
+    { name: 'Eye_R', geo: eyes[1] },
+  ]
+  if (pelvicGeo) skinList.push({ name: 'Pelvic_Anatomy', geo: pelvicGeo })
+
+  for (const item of skinList) {
+    const m = new T.Mesh(item.geo, surface)
+    m.name = item.name
+    m.userData.kind = 'skin'
+    group.add(m)
+    group.userData.parts.push(m)
+  }
+
+  // Optional 3D Hair mesh
+  if (hairGeo) {
+    const hm = new T.Mesh(hairGeo, hairMaterial)
+    hm.name = 'Hair'
+    hm.userData.kind = 'hair'
+    group.add(hm)
+    group.userData.parts.push(hm)
+  }
+
+  // Optional 3D Clothing meshes (with optional Image-to-Cloth CanvasTexture!)
+  let clothTex = null
+  if (clothImageData?.atlasCanvas && clothMeshes.length) {
+    clothTex = new T.CanvasTexture(clothImageData.atlasCanvas)
+    clothTex.colorSpace = T.SRGBColorSpace
+    clothTex.needsUpdate = true
+    group.userData.clothTex = clothTex
+  }
+  for (const cm of clothMeshes) {
+    const mat = createClothShaderMaterial(cm.color, p.clothFabric ?? 'Cotton', cm.useTexture ? clothTex : null)
+    const mesh = new T.Mesh(cm.geo, mat)
+    mesh.name = cm.name
+    mesh.userData.kind = 'cloth'
+    mesh.userData.clothColor = cm.color
+    mesh.userData.clothMat = mat
+    mesh.userData.hasClothTex = !!(cm.useTexture && clothTex)
+    group.add(mesh)
+    group.userData.parts.push(mesh)
+  }
+
+  group.userData.meshCount = group.userData.parts.length
   group.userData.hasPelvic = !!pelvicGeo
-  for (const g of meshGeos) group.add(new T.Mesh(g, surface))
+  group.userData.hasHair = !!hairGeo
+  group.userData.clothCount = clothMeshes.length
+
   const wire = new T.LineSegments(
     lines,
     new T.LineBasicMaterial({ color: 0x12232c, transparent: true, opacity: 0.45 }),
@@ -158,9 +335,12 @@ function body(p) {
 }
 
 function discard(group) {
-  group?.children.forEach((o) => {
+  if (!group) return
+  if (group.userData.clothTex) group.userData.clothTex.dispose()
+  group.children.forEach((o) => {
     o.geometry.dispose()
     if (o.isLineSegments) o.material.dispose()
+    else if (o.userData.clothMat) o.userData.clothMat.dispose()
   })
 }
 
@@ -177,6 +357,7 @@ export function viewport(host) {
   scene.add(floor)
   let group,
     params,
+    activeClothImage = null,
     cam = camera,
     shade = 'Solid',
     mode = 'orbit',
@@ -189,6 +370,7 @@ export function viewport(host) {
     panY = 0
   const ruler = document.querySelector('#ruler'),
     axis = document.querySelector('#axis')
+
   function draw() {
     if (!group || !host.clientWidth) return
     const W = host.clientWidth,
@@ -252,19 +434,22 @@ export function viewport(host) {
       )
       .join('')
   }
+
   function resize() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(host.clientWidth, host.clientHeight, false)
     draw()
   }
   new ResizeObserver(resize).observe(host)
-  function update(p) {
+
+  function update(p, clothImg = activeClothImage) {
     params = p
+    activeClothImage = clothImg
     if (group) {
       scene.remove(group)
       discard(group)
     }
-    group = body(p)
+    group = body(p, activeClothImage)
     scene.add(group)
     floorMaterial.uniforms.footL.value.copy(group.userData.rig[9])
     floorMaterial.uniforms.footR.value.copy(group.userData.rig[15])
@@ -277,6 +462,7 @@ export function viewport(host) {
         .reduce((n, a) => n + a.geometry.index.count / 3, 0)
         .toLocaleString('en-US') + ' triangles'
   }
+
   function shading(s) {
     shade = s
     tint(params)
@@ -286,25 +472,31 @@ export function viewport(host) {
     surface.polygonOffset = wireObj.visible
     surface.polygonOffsetFactor = 1
     surface.polygonOffsetUnits = 1
-    if (s === 'Normals') group.children.slice(0, mc).forEach((o) => (o.material = normal))
-    else group.children.slice(0, mc).forEach((o) => (o.material = surface))
+    group.children.slice(0, mc).forEach((o) => {
+      if (s === 'Normals') o.material = normal
+      else if (o.userData.kind === 'hair') o.material = hairMaterial
+      else if (o.userData.kind === 'cloth') o.material = o.userData.clothMat
+      else o.material = surface
+    })
     draw()
   }
+
   const normal = new T.MeshNormalMaterial()
   function thumbnail(p) {
-    const obj = body(p),
+    const obj = body({ ...p, clothTop: 'None', clothBottom: 'None' }, null),
       box = new T.Box3().setFromObject(obj),
       h = box.max.y
     const c = new T.OrthographicCamera(-0.204 * h, 0.204 * h, 0.166 * h, -0.166 * h, 0.01, 10)
     c.position.set(0.58, h * 0.855, 4)
     c.lookAt(0, h * 0.855, 0)
-    tint({ ...p, color: 0, lighting: 'Studio' })
+    tint({ ...p, color: 11, customSkinHex: '', lighting: 'Studio' })
     renderer.setSize(180, 145, false)
     renderer.render(obj, c)
     const url = canvas.toDataURL()
     discard(obj)
     return url
   }
+
   function setZoom(v) {
     zoom = clamp(v, 0.38, 7)
     draw()
@@ -350,54 +542,62 @@ export function viewport(host) {
       dy = e.clientY - last.clientY
     points.set(e.pointerId, e)
     if (points.size === 2) {
-      const other = [...points.values()].find((k) => k !== e)
-      const d = (p) => Math.hypot(other.clientX - p.clientX, other.clientY - p.clientY)
-      setZoom((zoom * d(e)) / Math.max(1, d(last)))
-    } else if (mode === 'pan' || e.shiftKey || e.buttons === 2) {
-      panX += dx / host.clientHeight
-      panY += dy / host.clientHeight
+      const [a, b] = [...points.values()],
+        other = a.pointerId === e.pointerId ? b : a
+      const before = Math.hypot(last.clientX - other.clientX, last.clientY - other.clientY)
+      const now = Math.hypot(e.clientX - other.clientX, e.clientY - other.clientY)
+      if (before) setZoom((zoom * now) / before)
+      return
+    }
+    if (mode === 'pan' || e.shiftKey || e.buttons === 2 || e.buttons === 4) {
+      panX = clamp(panX + dx / host.clientHeight, -0.6, 0.6)
+      panY = clamp(panY + dy / host.clientHeight, -0.6, 0.6)
     } else {
       yaw -= dx * 0.009
-      pitch = clamp(pitch + dy * 0.009, -1.54, 1.54)
+      pitch = clamp(pitch + dy * 0.009, -pi * 0.46, pi * 0.49)
     }
     draw()
   }
-  canvas.onlostpointercapture = (e) => points.delete(e.pointerId)
+  canvas.onpointerup = canvas.onpointercancel = (e) => points.delete(e.pointerId)
   canvas.onwheel = (e) => {
     e.preventDefault()
-    setZoom(zoom * Math.exp(-clamp(e.deltaY, -120, 120) * 0.0018))
+    setZoom(zoom * Math.exp(-e.deltaY * 0.0014))
   }
-  canvas.ondblclick = () => view('Home')
+  function tool(name) {
+    if (name === 'orbit' || name === 'pan') mode = name
+    if (name === 'plus') setZoom(zoom * 1.2)
+    if (name === 'minus') setZoom(zoom / 1.2)
+    if (name === 'focus') view('Home')
+    if (name === 'grid') floorMaterial.uniforms.grid.value = 1 - floorMaterial.uniforms.grid.value
+    if (name === 'measure') {
+      floorMaterial.uniforms.ring.value = 1 - floorMaterial.uniforms.ring.value
+      ruler.hidden = !floorMaterial.uniforms.ring.value
+    }
+    if (name === 'spin') setSpin(!spin)
+    draw()
+  }
   return {
-    thumbnail,
-    resize,
     update,
     shading,
     view,
-    setCamera(opts = {}) {
-      if (opts.yaw !== undefined) yaw = opts.yaw
-      if (opts.pitch !== undefined) pitch = opts.pitch
-      if (opts.zoom !== undefined) zoom = opts.zoom
-      if (opts.panX !== undefined) panX = opts.panX
-      if (opts.panY !== undefined) panY = opts.panY
-      draw()
+    tool,
+    thumbnail,
+    resize,
+    setClothImage: (imgData) => {
+      activeClothImage = imgData
+      if (params) update(params, imgData)
     },
-    group: () => group,
-    tool(id) {
-      if (id === 'orbit' || id === 'pan') {
-        mode = id
-        canvas.style.cursor = mode === 'pan' ? 'move' : 'grab'
-      }
-      if (id === 'spin') setSpin(!spin)
-      if (id === 'plus' || id === 'minus') setZoom(zoom * (id === 'plus' ? 1.19 : 1 / 1.19))
-      if (id === 'focus') view('Home')
-      if (id === 'grid') {
-        floorMaterial.uniforms.grid.value = 1 - floorMaterial.uniforms.grid.value
-        floorMaterial.uniforms.ring.value = floorMaterial.uniforms.grid.value
-      }
-      if (id === 'measure') ruler.hidden = !ruler.hidden
+    getClothImage: () => activeClothImage,
+    setCamera: ({ yaw: y, pitch: pt, zoom: z, panX: px, panY: py } = {}) => {
+      setSpin(false)
+      if (y !== undefined) yaw = y
+      if (pt !== undefined) pitch = pt
+      if (z !== undefined) zoom = clamp(z, 0.38, 7)
+      if (px !== undefined) panX = px
+      if (py !== undefined) panY = py
       draw()
     },
     stop: () => setSpin(false),
+    group: () => group,
   }
 }

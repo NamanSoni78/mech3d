@@ -31,6 +31,16 @@ import { initModel, clamp, bytes } from './geometry.js'
 import { viewport, colors, colorNames } from './view.js'
 import { photoDialog } from './photo.js'
 import { save } from './export.js'
+import { HAIR_STYLES_FEMALE, HAIR_STYLES_MALE, HAIR_COLORS } from './hair.js'
+import {
+  CLOTH_TOPS,
+  CLOTH_BOTTOMS,
+  CLOTH_FABRICS,
+  CLOTH_OUTFIT_PRESETS,
+  buildClothTextureAtlas,
+  detectImageForegroundBounds,
+} from './cloth.js'
+import { estimateDepthMap } from './depth.js'
 
 const $ = (id) => document.getElementById(id)
 function icon(name) {
@@ -75,6 +85,24 @@ function icon(name) {
 }
 document.querySelectorAll('[data-icon]').forEach((el) => (el.outerHTML = icon(el.dataset.icon)))
 
+const FACE_PRESETS = {
+  Classic: { jawWidth: 0, chinShape: 0, cheekbones: 4, noseSize: 0, lipFullness: 6, eyeSize: 4, browRidge: 0 },
+  Runway: { jawWidth: -10, chinShape: 6, cheekbones: 18, noseSize: -6, lipFullness: 16, eyeSize: 10, browRidge: -4 },
+  Soft: { jawWidth: -14, chinShape: -8, cheekbones: 6, noseSize: -8, lipFullness: 14, eyeSize: 14, browRidge: -8 },
+  Chiseled: { jawWidth: 14, chinShape: 10, cheekbones: 16, noseSize: 4, lipFullness: 2, eyeSize: 0, browRidge: 12 },
+  Heroic: { jawWidth: 18, chinShape: 14, cheekbones: 12, noseSize: 8, lipFullness: 0, eyeSize: -2, browRidge: 16 },
+}
+
+const EXPRESSION_PRESETS = {
+  Neutral: { exprSmile: 0, exprMouthOpen: 0, exprBrowRaise: 0, exprEyeSquint: 0, exprSmirk: 0 },
+  Smile: { exprSmile: 70, exprMouthOpen: 14, exprBrowRaise: 14, exprEyeSquint: 28, exprSmirk: 0 },
+  Smirk: { exprSmile: 22, exprMouthOpen: 0, exprBrowRaise: 6, exprEyeSquint: 16, exprSmirk: 38 },
+  Surprised: { exprSmile: 0, exprMouthOpen: 68, exprBrowRaise: 78, exprEyeSquint: -18, exprSmirk: 0 },
+  Fierce: { exprSmile: -24, exprMouthOpen: 8, exprBrowRaise: -44, exprEyeSquint: 42, exprSmirk: 0 },
+  Thoughtful: { exprSmile: -10, exprMouthOpen: 0, exprBrowRaise: 22, exprEyeSquint: 10, exprSmirk: -8 },
+  Playful: { exprSmile: 55, exprMouthOpen: 22, exprBrowRaise: 28, exprEyeSquint: 20, exprSmirk: 26 },
+}
+
 const malePresets = {
   Classic: {
     sex: 'male',
@@ -89,6 +117,8 @@ const malePresets = {
     chestDepth: 2,
     abdomen: 0,
     pelvisDepth: 0,
+    ribTaper: 0,
+    hipCurve: 0,
     legs: 0,
     traps: 6,
     deltoids: 6,
@@ -96,18 +126,25 @@ const malePresets = {
     abs: 40,
     lats: 6,
     glutes: 4,
+    gluteLift: 2,
     thighs: 4,
     calves: 4,
     biceps: 6,
-    pecShelf: 42,
+    pecShelf: 44,
     bustSize: 0,
+    areolaSize: 42,
     nippleDetail: 55,
-    pelvicDetail: 75,
-    phallusLength: 50,
-    phallusGirth: 50,
-    phallusAngle: -12,
-    scrotalVolume: 50,
+    pelvicDetail: 78,
+    malePelvicStyle: 'Circumcised',
+    phallusLength: 52,
+    phallusGirth: 52,
+    phallusAngle: -16,
+    glansDetail: 70,
+    scrotalVolume: 52,
+    scrotalHang: 50,
     monsPubis: 0,
+    hairStyle: 'Textured Crop',
+    hairColor: '#2e2019',
   },
   Athletic: {
     sex: 'male',
@@ -122,6 +159,8 @@ const malePresets = {
     chestDepth: 6,
     abdomen: -5,
     pelvisDepth: 0,
+    ribTaper: 4,
+    hipCurve: 0,
     legs: 2,
     traps: 14,
     deltoids: 16,
@@ -129,18 +168,25 @@ const malePresets = {
     abs: 82,
     lats: 16,
     glutes: 10,
+    gluteLift: 6,
     thighs: 12,
     calves: 12,
     biceps: 16,
     pecShelf: 74,
     bustSize: 0,
+    areolaSize: 40,
     nippleDetail: 60,
-    pelvicDetail: 75,
-    phallusLength: 54,
-    phallusGirth: 52,
-    phallusAngle: -12,
-    scrotalVolume: 52,
+    pelvicDetail: 80,
+    malePelvicStyle: 'Circumcised',
+    phallusLength: 56,
+    phallusGirth: 54,
+    phallusAngle: -14,
+    glansDetail: 72,
+    scrotalVolume: 54,
+    scrotalHang: 48,
     monsPubis: 0,
+    hairStyle: 'Slick Back',
+    hairColor: '#2e2019',
   },
   Lean: {
     sex: 'male',
@@ -155,6 +201,8 @@ const malePresets = {
     chestDepth: -2,
     abdomen: -6,
     pelvisDepth: -2,
+    ribTaper: 4,
+    hipCurve: 0,
     legs: 4,
     traps: 4,
     deltoids: 5,
@@ -162,18 +210,25 @@ const malePresets = {
     abs: 64,
     lats: 6,
     glutes: 2,
+    gluteLift: 2,
     thighs: 0,
     calves: 4,
     biceps: 4,
     pecShelf: 36,
     bustSize: 0,
+    areolaSize: 38,
     nippleDetail: 50,
     pelvicDetail: 75,
-    phallusLength: 50,
+    malePelvicStyle: 'Uncircumcised',
+    phallusLength: 52,
     phallusGirth: 48,
-    phallusAngle: -14,
+    phallusAngle: -18,
+    glansDetail: 65,
     scrotalVolume: 48,
+    scrotalHang: 52,
     monsPubis: 0,
+    hairStyle: 'Messy Flow',
+    hairColor: '#543524',
   },
   Broad: {
     sex: 'male',
@@ -188,6 +243,8 @@ const malePresets = {
     chestDepth: 8,
     abdomen: 6,
     pelvisDepth: 4,
+    ribTaper: -4,
+    hipCurve: 0,
     legs: 0,
     traps: 18,
     deltoids: 16,
@@ -195,161 +252,258 @@ const malePresets = {
     abs: 30,
     lats: 14,
     glutes: 12,
+    gluteLift: 4,
     thighs: 14,
     calves: 14,
     biceps: 18,
     pecShelf: 60,
     bustSize: 0,
+    areolaSize: 44,
     nippleDetail: 55,
-    pelvicDetail: 75,
-    phallusLength: 52,
-    phallusGirth: 55,
-    phallusAngle: -10,
-    scrotalVolume: 54,
+    pelvicDetail: 78,
+    malePelvicStyle: 'Circumcised',
+    phallusLength: 54,
+    phallusGirth: 58,
+    phallusAngle: -12,
+    glansDetail: 70,
+    scrotalVolume: 56,
+    scrotalHang: 54,
     monsPubis: 4,
+    hairStyle: 'Buzz Cut',
+    hairColor: '#18171c',
   },
 }
 
 const femalePresets = {
+  'Game Heroine': {
+    sex: 'female',
+    height: 170,
+    frame: 2,
+    muscle: 56,
+    mass: 44,
+    shoulders: -2,
+    waist: -11,
+    hips: 10,
+    chest: 1,
+    chestDepth: 4,
+    abdomen: -5,
+    pelvisDepth: 7,
+    ribTaper: 26,
+    hipCurve: 32,
+    legs: 5,
+    traps: 0,
+    deltoids: 2,
+    pecs: 0,
+    abs: 36,
+    lats: 0,
+    glutes: 24,
+    gluteLift: 20,
+    thighs: 8,
+    calves: 4,
+    biceps: 0,
+    bustType: 'Perky',
+    bustSize: 66,
+    bustGravity: 24,
+    bustLift: 12,
+    bustSep: -4,
+    bustUpper: 12,
+    bustLateral: 8,
+    areolaSize: 52,
+    nippleDetail: 65,
+    pelvicDetail: 82,
+    femalePelvicStyle: 'Defined',
+    monsPubis: 10,
+    labiaOuter: 68,
+    labiaInner: 52,
+    cleftDepth: 72,
+    inguinalCrease: 58,
+    hairStyle: 'Long Wavy',
+    hairColor: '#2e2019',
+    ...FACE_PRESETS.Runway,
+  },
   Classic: {
     sex: 'female',
     height: 166,
-    frame: 8,
-    muscle: 48,
+    frame: 6,
+    muscle: 46,
     mass: 44,
-    shoulders: -1,
-    waist: -3,
-    hips: 3,
+    shoulders: -2,
+    waist: -5,
+    hips: 5,
     chest: 0,
     chestDepth: 2,
     abdomen: -2,
-    pelvisDepth: 3,
+    pelvisDepth: 4,
+    ribTaper: 16,
+    hipCurve: 20,
     legs: 2,
     traps: 0,
     deltoids: 0,
     pecs: 0,
-    abs: 22,
+    abs: 20,
     lats: 0,
-    glutes: 10,
-    thighs: 4,
+    glutes: 14,
+    gluteLift: 10,
+    thighs: 5,
     calves: 2,
     biceps: 0,
-    bustSize: 48,
-    bustLift: 6,
+    bustType: 'Natural',
+    bustSize: 52,
+    bustGravity: 38,
+    bustLift: 4,
     bustSep: 0,
     bustUpper: 4,
-    pecShelf: 0,
-    nippleDetail: 58,
-    pelvicDetail: 75,
-    monsPubis: 6,
-    labiaContour: 58,
-    cleftDepth: 62,
-    inguinalCrease: 48,
+    bustLateral: 6,
+    areolaSize: 50,
+    nippleDetail: 60,
+    pelvicDetail: 78,
+    femalePelvicStyle: 'Natural',
+    monsPubis: 8,
+    labiaOuter: 62,
+    labiaInner: 46,
+    cleftDepth: 66,
+    inguinalCrease: 50,
+    hairStyle: 'Layered Bob',
+    hairColor: '#543524',
+    ...FACE_PRESETS.Classic,
+  },
+  Hourglass: {
+    sex: 'female',
+    height: 168,
+    frame: 0,
+    muscle: 48,
+    mass: 52,
+    shoulders: -1,
+    waist: -14,
+    hips: 13,
+    chest: 2,
+    chestDepth: 5,
+    abdomen: -4,
+    pelvisDepth: 8,
+    ribTaper: 30,
+    hipCurve: 38,
+    legs: 4,
+    traps: 0,
+    deltoids: 0,
+    pecs: 0,
+    abs: 28,
+    lats: 0,
+    glutes: 28,
+    gluteLift: 22,
+    thighs: 11,
+    calves: 4,
+    biceps: 0,
+    bustType: 'Full',
+    bustSize: 78,
+    bustGravity: 36,
+    bustLift: 8,
+    bustSep: -6,
+    bustUpper: 16,
+    bustLateral: 14,
+    areolaSize: 56,
+    nippleDetail: 66,
+    pelvicDetail: 82,
+    femalePelvicStyle: 'Defined',
+    monsPubis: 12,
+    labiaOuter: 70,
+    labiaInner: 54,
+    cleftDepth: 72,
+    inguinalCrease: 56,
+    hairStyle: 'Side Waves',
+    hairColor: '#c79c5b',
+    ...FACE_PRESETS.Runway,
   },
   Athletic: {
     sex: 'female',
-    height: 171,
-    frame: 14,
+    height: 172,
+    frame: 12,
     muscle: 80,
     mass: 38,
-    shoulders: 3,
-    waist: -6,
-    hips: 2,
+    shoulders: 2,
+    waist: -8,
+    hips: 4,
     chest: 2,
     chestDepth: 2,
     abdomen: -6,
-    pelvisDepth: 2,
-    legs: 4,
+    pelvisDepth: 3,
+    ribTaper: 18,
+    hipCurve: 18,
+    legs: 5,
     traps: 4,
     deltoids: 8,
     pecs: 4,
     abs: 68,
     lats: 6,
-    glutes: 16,
-    thighs: 10,
+    glutes: 20,
+    gluteLift: 22,
+    thighs: 11,
     calves: 10,
     biceps: 6,
-    bustSize: 42,
-    bustLift: 14,
-    bustSep: 2,
+    bustType: 'Athletic',
+    bustSize: 44,
+    bustGravity: 18,
+    bustLift: 16,
+    bustSep: 4,
     bustUpper: 6,
-    pecShelf: 0,
+    bustLateral: 0,
+    areolaSize: 46,
     nippleDetail: 58,
-    pelvicDetail: 75,
-    monsPubis: 2,
-    labiaContour: 55,
-    cleftDepth: 60,
-    inguinalCrease: 64,
-  },
-  Hourglass: {
-    sex: 'female',
-    height: 168,
-    frame: 2,
-    muscle: 52,
-    mass: 50,
-    shoulders: 0,
-    waist: -10,
-    hips: 9,
-    chest: 2,
-    chestDepth: 4,
-    abdomen: -4,
-    pelvisDepth: 6,
-    legs: 3,
-    traps: 0,
-    deltoids: 2,
-    pecs: 0,
-    abs: 32,
-    lats: 0,
-    glutes: 22,
-    thighs: 8,
-    calves: 4,
-    biceps: 0,
-    bustSize: 68,
-    bustLift: 10,
-    bustSep: -2,
-    bustUpper: 10,
-    pecShelf: 0,
-    nippleDetail: 62,
-    pelvicDetail: 78,
-    monsPubis: 10,
-    labiaContour: 64,
-    cleftDepth: 66,
-    inguinalCrease: 54,
+    pelvicDetail: 76,
+    femalePelvicStyle: 'Athletic',
+    monsPubis: 4,
+    labiaOuter: 58,
+    labiaInner: 42,
+    cleftDepth: 62,
+    inguinalCrease: 66,
+    hairStyle: 'High Ponytail',
+    hairColor: '#18171c',
+    ...FACE_PRESETS.Classic,
   },
   Curvy: {
     sex: 'female',
     height: 165,
-    frame: 4,
-    muscle: 38,
-    mass: 70,
+    frame: 2,
+    muscle: 36,
+    mass: 72,
     shoulders: 0,
-    waist: -2,
-    hips: 11,
+    waist: -4,
+    hips: 14,
     chest: 4,
     chestDepth: 6,
-    abdomen: 4,
-    pelvisDepth: 8,
+    abdomen: 3,
+    pelvisDepth: 9,
+    ribTaper: 14,
+    hipCurve: 42,
     legs: 0,
     traps: 0,
     deltoids: 0,
     pecs: 0,
-    abs: 10,
+    abs: 8,
     lats: 0,
-    glutes: 26,
-    thighs: 14,
+    glutes: 32,
+    gluteLift: 12,
+    thighs: 16,
     calves: 6,
     biceps: 2,
-    bustSize: 78,
+    bustType: 'Teardrop',
+    bustSize: 86,
+    bustGravity: 58,
     bustLift: -4,
     bustSep: 4,
-    bustUpper: 12,
-    pecShelf: 0,
-    nippleDetail: 62,
-    pelvicDetail: 78,
-    monsPubis: 14,
-    labiaContour: 68,
-    cleftDepth: 68,
+    bustUpper: 10,
+    bustLateral: 18,
+    areolaSize: 60,
+    nippleDetail: 64,
+    pelvicDetail: 82,
+    femalePelvicStyle: 'Natural',
+    monsPubis: 16,
+    labiaOuter: 74,
+    labiaInner: 52,
+    cleftDepth: 70,
     inguinalCrease: 44,
+    hairStyle: 'Long Wavy',
+    hairColor: '#7c3420',
+    ...FACE_PRESETS.Soft,
   },
 }
 
@@ -374,23 +528,39 @@ const poseBase = {
   lean: 0,
   fit: null,
 }
+
 const poses = {
   Relaxed: { turn: -6 },
-  'A-pose': { lArm: 43, rArm: 43, lFront: 0, rFront: 0, lElbow: 5, rElbow: 5, stance: 7 },
+  'A-pose': { lArm: 42, rArm: 42, lFront: 0, rFront: 0, lElbow: 5, rElbow: 5, stance: 7 },
   'T-pose': { lArm: 90, rArm: 90, lFront: 0, rFront: 0, lElbow: 0, rElbow: 0, stance: 2 },
-  Stride: { lArm: 10, rArm: 10, motion: 24, lElbow: 18, rElbow: 24, turn: -9, stance: 1 },
-  Reach: { lArm: 130, rArm: 25, tilt: 7, turn: 22, nod: -17, stance: 11, lElbow: 9 },
+  Contrapposto: { tilt: 6, twist: -8, turn: 10, lArm: 16, rArm: 22, lElbow: 22, rElbow: 10, stance: 6, lThigh: 8, lKnee: 14, rThigh: -2, rKnee: 2 },
+  Runway: { tilt: -7, twist: 14, turn: -16, nod: 4, lArm: 18, rArm: 26, lFront: -8, rFront: 6, lElbow: 24, rElbow: 38, stance: 2, motion: 12, lKnee: 8 },
+  Athletic: { lArm: 26, rArm: 26, lFront: 8, rFront: 8, lElbow: 34, rElbow: 34, stance: 14, lean: 4, nod: -4 },
+  'Hands Hips': { lArm: 44, rArm: 44, lFront: -12, rFront: -12, lElbow: 88, rElbow: 88, stance: 9, tilt: 4, turn: -8 },
+  Crossed: { lArm: 18, rArm: 18, lFront: 36, rFront: 32, lElbow: 92, rElbow: 86, stance: 7, twist: 8, turn: -10 },
+  Stride: { lArm: 12, rArm: 12, motion: 24, lElbow: 18, rElbow: 26, turn: -9, stance: 2 },
+  Combat: { lArm: 34, rArm: 28, lFront: 54, rFront: 38, lElbow: 78, rElbow: 94, stance: 16, motion: 18, twist: 22, turn: -20, lean: 10, lKnee: 24, rKnee: 18 },
+  Glamour: { tilt: 8, twist: -18, turn: 22, nod: -6, lArm: 22, rArm: 48, lFront: -6, rFront: 14, lElbow: 26, rElbow: 74, stance: 4, lThigh: 12, lKnee: 18 },
+  Reach: { lArm: 130, rArm: 24, tilt: 7, turn: 22, nod: -17, stance: 11, lElbow: 9 },
 }
+
 const poseDrawings = [
   'M9 8 6 17M15 8 18 17 M11 16 9 27M13 16 15 27',
   'M9 8 3 15M15 8 21 15 M11 16 8 27M13 16 16 27',
   'M1 8H23 M11 16 10 27M13 16 14 27',
+  'M9 8 6 16M15 8 18 15 M11 16 10 27M13 16 16 22 15 27',
+  'M9 8 6 16M15 8 19 13 16 16 M11 16 12 27M13 16 11 22 14 27',
+  'M9 8 5 14 7 18M15 8 19 14 17 18 M11 16 7 27M13 16 17 27',
+  'M9 8 5 12 9 16M15 8 19 12 15 16 M11 16 9 27M13 16 15 27',
+  'M9 8 7 13 15 13M15 8 17 13 9 14 M11 16 9 27M13 16 15 27',
   'M9 8 7 13 3 16 M15 8 18 13 22 11M11 16 10 22 5 26 M13 16 18 21 20 27',
+  'M9 8 6 12 11 10M15 8 19 11 14 9 M11 16 8 22 6 27M13 16 17 22 19 27',
+  'M9 8 6 15M15 8 19 10 16 6 M11 16 10 27M13 16 16 22 13 27',
   'M9 8 4 16 M15 8 21 1 M11 16 6 27M13 16 18 27',
 ]
 
 const defaults = {
-  sex: 'male',
+  sex: 'female',
   anatomyDetail: 'full',
   arms: 0,
   headSize: 0,
@@ -399,38 +569,73 @@ const defaults = {
   chestDepth: 0,
   abdomen: 0,
   pelvisDepth: 0,
+  ribTaper: 26,
+  hipCurve: 32,
   traps: 0,
   deltoids: 0,
   pecs: 0,
-  abs: 50,
+  abs: 36,
   lats: 0,
-  glutes: 0,
-  thighs: 0,
-  calves: 0,
+  glutes: 24,
+  gluteLift: 20,
+  thighs: 8,
+  calves: 4,
   biceps: 0,
-  bustSize: 0,
-  bustLift: 0,
-  bustSep: 0,
-  bustUpper: 0,
-  pecShelf: 42,
-  nippleDetail: 55,
-  pelvicDetail: 75,
-  phallusLength: 50,
-  phallusGirth: 50,
-  phallusAngle: -12,
-  scrotalVolume: 50,
-  monsPubis: 0,
-  labiaContour: 58,
-  cleftDepth: 62,
-  inguinalCrease: 48,
-  ...malePresets.Athletic,
+  bustType: 'Perky',
+  bustSize: 66,
+  bustGravity: 24,
+  bustLift: 12,
+  bustSep: -4,
+  bustUpper: 12,
+  bustLateral: 8,
+  areolaSize: 52,
+  pecShelf: 0,
+  nippleDetail: 65,
+  pelvicDetail: 82,
+  malePelvicStyle: 'Circumcised',
+  phallusLength: 52,
+  phallusGirth: 52,
+  phallusAngle: -16,
+  glansDetail: 70,
+  scrotalVolume: 52,
+  scrotalHang: 50,
+  femalePelvicStyle: 'Defined',
+  monsPubis: 10,
+  labiaOuter: 68,
+  labiaInner: 52,
+  cleftDepth: 72,
+  inguinalCrease: 58,
+  facePreset: 'Runway',
+  ...FACE_PRESETS.Runway,
+  expressionPreset: 'Neutral',
+  ...EXPRESSION_PRESETS.Neutral,
+  hairStyle: 'Long Wavy',
+  hairColor: '#2e2019',
+  hairLength: 58,
+  hairVolume: 55,
+  hairShine: 50,
+  ...femalePresets['Game Heroine'],
   ...poseBase,
-  ...poses.Relaxed,
-  preset: 'Athletic',
-  pose: 'Relaxed',
-  color: 2, // Warm Peach studio skin default
-  gloss: 16,
+  ...poses.Contrapposto,
+  preset: 'Game Heroine',
+  pose: 'Contrapposto',
+  color: 2, // Warm Peach realistic skin
+  customSkinHex: '',
+  gloss: 18,
   lighting: 'Studio',
+  tanEnabled: false,
+  tanStyle: 'Sun-Kissed',
+  tanIntensity: 55,
+  tanSoftness: 55,
+  tanWarmth: 18,
+  clothTop: 'None',
+  clothBottom: 'None',
+  clothTopColor: '#232936',
+  clothBottomColor: '#1d2533',
+  clothFabric: 'Cotton',
+  clothFit: 28,
+  clothWrinkles: 36,
+  clothDepthRelief: 60,
 }
 
 let p = { ...defaults },
@@ -440,7 +645,9 @@ let p = { ...defaults },
   later = [],
   pending = null,
   frame = 0,
-  toastTimer
+  toastTimer,
+  clothDepthModel = 'depthpro2',
+  clothStatusText = 'Upload a garment or outfit photo to project texture + 3D depth relief onto the model.'
 
 const hist = () => {
   $('undo').disabled = !prior.length
@@ -481,7 +688,7 @@ function toast(s) {
   clearTimeout(toastTimer)
   $('toast').textContent = s
   $('toast').hidden = false
-  toastTimer = setTimeout(() => ($('toast').hidden = true), 3000)
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 3200)
 }
 
 const thumbs = { male: {}, female: {} }
@@ -491,6 +698,20 @@ function panel() {
   el.innerHTML = ''
   const add = (s) => el.insertAdjacentHTML('beforeend', s)
   const title = (s) => add('<h2>' + s + '</h2>')
+
+  function pills(items, activeVal, onSelect) {
+    const wrap = document.createElement('div')
+    wrap.className = 'pills'
+    items.forEach((item) => {
+      const b = document.createElement('button')
+      b.textContent = item
+      if (item === activeVal) b.className = 'selected'
+      b.onclick = () => onSelect(item)
+      wrap.append(b)
+    })
+    el.append(wrap)
+  }
+
   function slider(key, label, min = 0, max = 100, unit = '%') {
     const curVal = p[key] ?? 0
     const row = document.createElement('div')
@@ -539,7 +760,7 @@ function panel() {
         (b.onclick = () => {
           const nextSex = b.dataset.sex
           if (nextSex === p.sex) return
-          const basePreset = nextSex === 'female' ? femalePresets.Classic : malePresets.Athletic
+          const basePreset = nextSex === 'female' ? femalePresets['Game Heroine'] : malePresets.Athletic
           change({
             arms: 0,
             headSize: 0,
@@ -547,7 +768,7 @@ function panel() {
             posture: 0,
             ...basePreset,
             sex: nextSex,
-            preset: nextSex === 'female' ? 'Classic' : 'Athletic',
+            preset: nextSex === 'female' ? 'Game Heroine' : 'Athletic',
           })
         }),
     )
@@ -556,10 +777,7 @@ function panel() {
       `<div class="choices" id="detailSwitch" style="margin-top:8px"><button data-detail="full" class="${p.anatomyDetail === 'full' ? 'selected' : ''}">Full Anatomy</button><button data-detail="mannequin" class="${p.anatomyDetail === 'mannequin' ? 'selected' : ''}">Mannequin</button></div>`,
     )
     el.querySelectorAll('#detailSwitch button').forEach(
-      (b) =>
-        (b.onclick = () => {
-          change({ anatomyDetail: b.dataset.detail })
-        }),
+      (b) => (b.onclick = () => change({ anatomyDetail: b.dataset.detail })),
     )
 
     const activePresets = p.sex === 'female' ? femalePresets : malePresets
@@ -588,12 +806,14 @@ function panel() {
           })),
     )
 
-    title('Build')
+    title('Build & silhouette')
     slider('height', 'Height', 145, 210, 'cm')
     slider('frame', 'Body frame (F ↔ M)', 0, 100)
     slider('muscle', 'Muscle definition', 0, 100)
     slider('mass', 'Body mass', 0, 100)
-    slider('posture', 'Posture S-curve', -20, 20)
+    slider('posture', 'Posture S-curve', -20, 25)
+    slider('ribTaper', 'Ribcage & waist taper', -15, 45)
+    slider('hipCurve', 'Hip curve / trochanter', -15, 50)
 
     title('Proportions')
     for (const [k, l, a] of [
@@ -602,7 +822,7 @@ function panel() {
       ['chestDepth', 'Chest depth', 18],
       ['waist', 'Waist width', 20],
       ['abdomen', 'Abdomen / belly', 20],
-      ['hips', 'Hip width', 16],
+      ['hips', 'Hip width', 18],
       ['pelvisDepth', 'Pelvis depth', 18],
       ['legs', 'Leg length', 15],
       ['arms', 'Arm length', 15],
@@ -611,49 +831,110 @@ function panel() {
     ])
       slider(k, l, -a, a)
 
-    title('Musculature')
+    title('Musculature & curves')
     slider('traps', 'Clavicle & traps', -15, 30)
     slider('deltoids', 'Deltoids', -15, 30)
     slider('pecs', 'Pectorals', -20, 30)
     slider('abs', 'Abdominals (6-pack)', 0, 100)
     slider('lats', 'Lats (V-taper)', -15, 30)
-    slider('glutes', 'Glutes volume', -20, 35)
-    slider('thighs', 'Thighs & quads', -20, 30)
+    slider('glutes', 'Glutes volume', -20, 40)
+    slider('gluteLift', 'Glutes lift / perkiness', -20, 35)
+    slider('thighs', 'Thighs & quads', -20, 32)
     slider('calves', 'Calves', -20, 30)
     slider('biceps', 'Biceps & arms', -20, 30)
 
     if (p.sex === 'female' || p.frame < 50) {
       title('Bust anatomy')
+      pills(['Natural', 'Teardrop', 'Perky', 'Full', 'Athletic'], p.bustType ?? 'Natural', (v) =>
+        change({ bustType: v }),
+      )
       slider('bustSize', 'Breast size', 0, 100)
-      slider('bustLift', 'Breast lift / firmness', -30, 30)
-      slider('bustSep', 'Breast separation', -25, 25)
-      slider('bustUpper', 'Upper fullness', -20, 25)
-      slider('nippleDetail', 'Areola & nipple detail', 0, 100)
+      slider('bustGravity', 'Teardrop / gravity', 0, 100)
+      slider('bustLift', 'Lift / firmness', -30, 30)
+      slider('bustSep', 'Cleavage / separation', -25, 25)
+      slider('bustUpper', 'Upper fullness', -20, 30)
+      slider('bustLateral', 'Lateral fullness', -20, 30)
+      slider('areolaSize', 'Areola size', 0, 100)
+      slider('nippleDetail', 'Nipple projection', 0, 100)
     } else {
       title('Chest anatomy')
       slider('pecShelf', 'Pectoral shelf', 0, 100)
-      slider('nippleDetail', 'Areola & nipple detail', 0, 100)
+      slider('areolaSize', 'Areola size', 0, 100)
+      slider('nippleDetail', 'Nipple detail', 0, 100)
     }
 
     if (p.anatomyDetail === 'full') {
       if (p.sex === 'male' || p.frame >= 55) {
         title('Male pelvic anatomy')
+        pills(['Circumcised', 'Uncircumcised', 'Compact'], p.malePelvicStyle ?? 'Circumcised', (v) =>
+          change({ malePelvicStyle: v }),
+        )
         slider('pelvicDetail', 'Anatomy detail', 0, 100)
         slider('phallusLength', 'Length', 0, 100)
         slider('phallusGirth', 'Girth', 0, 100)
-        angle('phallusAngle', 'Resting angle', -30, 45)
+        angle('phallusAngle', 'Resting angle', -32, 48)
+        slider('glansDetail', 'Glans & corona detail', 0, 100)
         slider('scrotalVolume', 'Scrotal volume', 0, 100)
+        slider('scrotalHang', 'Scrotal hang', 0, 100)
         slider('monsPubis', 'Pubic mound', -20, 30)
         slider('inguinalCrease', 'Inguinal crease', 0, 100)
       } else {
         title('Female pelvic anatomy')
+        pills(['Natural', 'Defined', 'Soft', 'Athletic'], p.femalePelvicStyle ?? 'Natural', (v) =>
+          change({ femalePelvicStyle: v }),
+        )
         slider('pelvicDetail', 'Anatomy detail', 0, 100)
         slider('monsPubis', 'Mons pubis fullness', -20, 35)
-        slider('labiaContour', 'Labia contour', 0, 100)
+        slider('labiaOuter', 'Outer labia fullness', 0, 100)
+        slider('labiaInner', 'Inner labia detail', 0, 100)
         slider('cleftDepth', 'Pudendal cleft depth', 0, 100)
         slider('inguinalCrease', 'Inguinal hip crease', 0, 100)
       }
     }
+
+    title('Face shape & identity')
+    pills(Object.keys(FACE_PRESETS), p.facePreset ?? 'Classic', (v) =>
+      change({ facePreset: v, ...FACE_PRESETS[v] }),
+    )
+    slider('jawWidth', 'Jaw width', -25, 25)
+    slider('chinShape', 'Chin projection', -25, 25)
+    slider('cheekbones', 'Cheekbones', -25, 25)
+    slider('noseSize', 'Nose bridge & width', -25, 25)
+    slider('lipFullness', 'Lip fullness', -20, 35)
+    slider('eyeSize', 'Eye size', -20, 25)
+    slider('browRidge', 'Brow ridge', -20, 25)
+
+    title('Face expressions')
+    pills(Object.keys(EXPRESSION_PRESETS), p.expressionPreset ?? 'Neutral', (v) =>
+      change({ expressionPreset: v, ...EXPRESSION_PRESETS[v] }),
+    )
+    slider('exprSmile', 'Smile / frown', -40, 100)
+    slider('exprMouthOpen', 'Mouth open', 0, 100)
+    slider('exprBrowRaise', 'Brow raise / furrow', -50, 100)
+    slider('exprEyeSquint', 'Eye squint', -20, 100)
+    slider('exprSmirk', 'Asymmetric smirk', -50, 50)
+
+    title('Hairstyle & color')
+    const hairList = p.sex === 'female' ? HAIR_STYLES_FEMALE : HAIR_STYLES_MALE
+    pills(hairList, p.hairStyle ?? 'None', (v) => change({ hairStyle: v }))
+    add(
+      '<div class="hair-swatches">' +
+        HAIR_COLORS.map(
+          (hc) =>
+            `<button style="--color:${hc.hex}" title="${hc.name}" class="${(p.hairColor || '').toLowerCase() === hc.hex.toLowerCase() ? 'active' : ''}"></button>`,
+        ).join('') +
+        '</div>',
+    )
+    el.querySelectorAll('.hair-swatches button').forEach(
+      (b, i) => (b.onclick = () => change({ hairColor: HAIR_COLORS[i].hex })),
+    )
+    add(
+      `<div class="color-row"><span>Custom hair color</span><input type="color" id="hairColorPick" value="${p.hairColor || '#2e2019'}"></div>`,
+    )
+    el.querySelector('#hairColorPick').onchange = (e) => change({ hairColor: e.target.value })
+    slider('hairLength', 'Hair length', 0, 100)
+    slider('hairVolume', 'Hair volume', 0, 100)
+    slider('hairShine', 'Hair sheen', 0, 100)
 
     add('<button id="loadSaved" class="border" style="margin-top:8px">' + icon('Upload') + 'Load body settings</button>')
     $('loadSaved').onclick = () => $('saved').click()
@@ -664,6 +945,9 @@ function panel() {
       )
       $('manual').onclick = () => change({ fit: null, pose: 'Custom' })
     }
+    title('Pose library')
+    pills(Object.keys(poses), p.pose, (name) => change({ ...poseBase, ...poses[name], pose: name }))
+
     title('Head & torso')
     angle('turn', 'Head turn', -55, 55)
     angle('nod', 'Head pitch', -30, 30)
@@ -694,7 +978,7 @@ function panel() {
         colors
           .map(
             (color, i) =>
-              `<button style="--color:${color}" title="${colorNames[i]}" class="${p.color === i ? 'active' : ''}"></button>`,
+              `<button style="--color:${color}" title="${colorNames[i]}" class="${!p.customSkinHex && p.color === i ? 'active' : ''}"></button>`,
           )
           .join('') +
         '</div>',
@@ -702,13 +986,82 @@ function panel() {
     el.querySelectorAll('.swatches button').forEach(
       (b, i) =>
         (b.onclick = () => {
-          change({ color: i })
+          change({ color: i, customSkinHex: '' })
           selectShade('Solid')
         }),
     )
-    title('Finish')
-    slider('gloss', 'Specular highlight')
-    title('Studio lighting')
+    add(
+      `<div class="color-row"><span>Custom skin tone</span><input type="color" id="customSkinPick" value="${p.customSkinHex || colors[p.color] || '#e4be9f'}"></div>`,
+    )
+    el.querySelector('#customSkinPick').onchange = (e) => {
+      change({ customSkinHex: e.target.value })
+      selectShade('Solid')
+    }
+
+    title('Body skin gradient (Sun-kissed / Tan-line)')
+    add(
+      `<label class="toggle-row"><span>Sun-kissed & under-cloth gradient</span><input type="checkbox" id="tanToggle" ${p.tanEnabled ? 'checked' : ''}></label>`,
+    )
+    el.querySelector('#tanToggle').onchange = (e) => change({ tanEnabled: e.target.checked })
+    if (p.tanEnabled) {
+      pills(['Sun-Kissed', 'Swimwear', 'Tank Top', 'Crop & Shorts'], p.tanStyle ?? 'Sun-Kissed', (v) =>
+        change({ tanStyle: v }),
+      )
+      slider('tanIntensity', 'Sun-kissed intensity', 0, 100)
+      slider('tanSoftness', 'Gradient blend softness', 0, 100)
+      slider('tanWarmth', 'Warmth / golden shift', -50, 50)
+    }
+
+    title('Clothing & Image-to-Cloth')
+    pills(Object.keys(CLOTH_OUTFIT_PRESETS), '', (name) => change({ ...CLOTH_OUTFIT_PRESETS[name] }))
+    add(
+      `<div class="color-row"><span>Top garment</span><select id="clothTopSel">${CLOTH_TOPS.map((c) => `<option value="${c}" ${p.clothTop === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>`,
+    )
+    el.querySelector('#clothTopSel').onchange = (e) => change({ clothTop: e.target.value })
+    add(
+      `<div class="color-row"><span>Bottom garment</span><select id="clothBotSel">${CLOTH_BOTTOMS.map((c) => `<option value="${c}" ${p.clothBottom === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>`,
+    )
+    el.querySelector('#clothBotSel').onchange = (e) => change({ clothBottom: e.target.value })
+    add(
+      `<div class="color-row"><span>Top / Bottom colors</span><div style="display:flex;gap:6px"><input type="color" id="clothTopCol" value="${p.clothTopColor || '#232936'}" title="Top color"><input type="color" id="clothBotCol" value="${p.clothBottomColor || '#1d2533'}" title="Bottom color"></div></div>`,
+    )
+    el.querySelector('#clothTopCol').onchange = (e) => change({ clothTopColor: e.target.value })
+    el.querySelector('#clothBotCol').onchange = (e) => change({ clothBottomColor: e.target.value })
+
+    pills(Object.keys(CLOTH_FABRICS), p.clothFabric ?? 'Cotton', (v) => change({ clothFabric: v }))
+    slider('clothFit', 'Garment looseness / fit', 0, 100)
+    slider('clothWrinkles', 'Fabric folds & wrinkles', 0, 100)
+
+    const activeImg = view?.getClothImage?.()
+    add(`
+      <div class="cloth-card">
+        <div class="color-row" style="margin:0 0 6px">
+          <span style="color:var(--text);font-weight:600">Image to Cloth (Depth)</span>
+          <select id="clothDepthSel">
+            <option value="depthpro2" ${clothDepthModel === 'depthpro2' ? 'selected' : ''}>Apple Depth Pro 2 Small</option>
+            <option value="da3small" ${clothDepthModel === 'da3small' ? 'selected' : ''}>Depth Anything V3 Small</option>
+            <option value="depthpro" ${clothDepthModel === 'depthpro' ? 'selected' : ''}>Apple Depth Pro V1</option>
+            <option value="none" ${clothDepthModel === 'none' ? 'selected' : ''}>Texture Only (Instant)</option>
+          </select>
+        </div>
+        <div class="cloth-actions">
+          <button class="primary" id="uploadClothImgBtn">${icon('Upload')} Upload Cloth Image</button>
+          <button class="border" id="clearClothImgBtn" ${activeImg ? '' : 'disabled'}>Clear</button>
+        </div>
+        <p class="cloth-status" id="clothStatusMsg">${activeImg ? `Active: ${activeImg.sourceLabel || 'Uploaded cloth image'}` : clothStatusText}</p>
+      </div>`)
+    el.querySelector('#clothDepthSel').onchange = (e) => (clothDepthModel = e.target.value)
+    el.querySelector('#uploadClothImgBtn').onclick = () => $('clothImgInput').click()
+    el.querySelector('#clearClothImgBtn').onclick = () => {
+      view.setClothImage(null)
+      clothStatusText = 'Cloth image cleared.'
+      panel()
+      toast('Cloth image removed')
+    }
+    slider('clothDepthRelief', 'Cloth 3D depth relief', 0, 100)
+
+    title('Finish & lighting')
+    slider('gloss', 'Skin specular highlight')
     add(
       '<div class="choices" id="lightMode">' +
         ['Studio', 'Sculptor', 'Anatomy']
@@ -719,6 +1072,7 @@ function panel() {
     el.querySelectorAll('#lightMode button').forEach((b) => {
       b.onclick = () => change({ lighting: b.textContent })
     })
+
     title('Display mode')
     add(
       '<div class="choices" id="shadeMode">' +
@@ -729,9 +1083,68 @@ function panel() {
       b.onclick = () => selectShade(b.textContent)
       b.classList.toggle('selected', b.textContent === $('shading').textContent.trim())
     })
-    add(
-      '<p>GLB preserves the sculpt color and anatomy geometry. Display modes and studio lighting only affect the preview.</p>',
-    )
+  }
+}
+
+async function applyClothImageFile(file, depthMode = clothDepthModel) {
+  if (!file) return
+  const statusEl = $('clothStatusMsg')
+  const setStatus = (msg) => {
+    clothStatusText = msg
+    if (statusEl) statusEl.textContent = msg
+  }
+  setStatus('Loading cloth image…')
+  try {
+    const bmp = await createImageBitmap(file)
+    const c = document.createElement('canvas')
+    const ratio = Math.min(1, 960 / Math.max(bmp.width, bmp.height))
+    c.width = Math.round(bmp.width * ratio)
+    c.height = Math.round(bmp.height * ratio)
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
+    bmp.close()
+
+    const bounds = detectImageForegroundBounds(c)
+    const atlasCanvas = buildClothTextureAtlas(c, null, bounds)
+    let frontDepth = null
+    if (depthMode && depthMode !== 'none') {
+      setStatus(`Running ${depthMode} for 3D cloth relief…`)
+      try {
+        frontDepth = await estimateDepthMap(c, depthMode, (m) => setStatus(m))
+      } catch (depthErr) {
+        console.warn('Neural depth unavailable, using texture projection:', depthErr)
+        frontDepth = null
+      }
+    }
+
+    // If no garment is currently worn, automatically equip T-Shirt + Jeans so user sees cloth immediately!
+    const nextChanges = {}
+    if (p.clothTop === 'None' && p.clothBottom === 'None') {
+      nextChanges.clothTop = 'T-Shirt'
+      nextChanges.clothBottom = 'Jeans'
+    }
+    const imgData = {
+      atlasCanvas,
+      frontCanvas: c,
+      backCanvas: null,
+      frontDepth,
+      backDepth: null,
+      bounds,
+      isFullBody: false,
+      sourceLabel: `${file.name}${frontDepth ? ' + ' + frontDepth.model : ' (Texture)'}`,
+    }
+    if (Object.keys(nextChanges).length) {
+      remember()
+      Object.assign(p, nextChanges)
+    }
+    view.setClothImage(imgData)
+    setStatus(`Applied: ${imgData.sourceLabel}`)
+    panel()
+    toast('Image-to-Cloth applied')
+    return imgData
+  } catch (err) {
+    console.error(err)
+    setStatus(`Cloth projection error: ${err.message || err}`)
+    toast('Could not project cloth image')
   }
 }
 
@@ -784,62 +1197,115 @@ function photo(file) {
   photoDialog(
     d,
     file,
-    (values) => {
-      change({
+    (values, clothTransfer) => {
+      const merged = {
         ...defaults,
         ...values,
         anatomyDetail: p.anatomyDetail,
         pose: values.fit ? 'Photo' : 'Relaxed',
         preset: 'Photo',
         color: p.color,
+        customSkinHex: p.customSkinHex,
         gloss: p.gloss,
         lighting: p.lighting,
-      })
+        hairStyle: p.hairStyle,
+        hairColor: p.hairColor,
+      }
+      remember()
+      Object.assign(p, merged)
+      if (clothTransfer) {
+        view.setClothImage(clothTransfer)
+        clothStatusText = `Projected from ${clothTransfer.sourceLabel}`
+      } else {
+        render()
+      }
+      panel()
+      hist()
       view.view('Front')
       $('studio').click()
-      toast('Image-to-Human fit applied')
+      toast(clothTransfer ? 'Image-to-Human + 3D Cloth applied' : 'Image-to-Human fit applied')
     },
     p,
     icon('Upload'),
   )
 }
+
+function loadBodyJson(data) {
+  if (!data || !['Mech3D Body 1', 'Mech3D Body 2', 'Mech3D Body 3'].includes(data.studio) || !data.body) {
+    throw Error('Unsupported schema')
+  }
+  const v = { ...defaults }
+  for (const [k, defVal] of Object.entries(defaults)) {
+    if (data.body[k] === undefined) continue
+    const incoming = data.body[k]
+    if (defVal !== null && typeof defVal !== typeof incoming) continue
+    if (typeof defVal === 'number' && (!Number.isFinite(incoming) || Math.abs(incoming) > 250)) continue
+    v[k] = incoming
+  }
+  change(v)
+  return v
+}
+
+function studio(on) {
+  if (!on) {
+    view?.stop()
+    if (!$('old').srcdoc) $('old').srcdoc = new TextDecoder().decode(bytes('legacyCode'))
+  }
+  $('bodyStudio').hidden = !on
+  $('old').hidden = on
+  $('studio').classList.toggle('active', on)
+  $('legacy').classList.toggle('active', !on)
+  document.querySelector('.actions').hidden = !on
+  if (on && view) {
+    requestAnimationFrame(() => view.resize())
+  }
+}
+
 function wire() {
   $('undo').onclick = () => undo(prior, later)
   $('redo').onclick = () => undo(later, prior)
   $('reset').onclick = () => {
+    view.setClothImage(null)
     change(defaults)
     view.view('Home')
     selectShade('Solid')
   }
   $('random').onclick = () => {
     const rng = (a, b) => Math.round(a + Math.random() * (b - a))
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)]
     const isFem = p.sex === 'female'
     change({
-      height: isFem ? rng(154, 184) : rng(164, 202),
-      frame: isFem ? rng(0, 28) : rng(72, 100),
-      mass: rng(22, 82),
-      muscle: rng(25, 92),
-      shoulders: rng(-8, 10),
-      chest: rng(-6, 9),
-      chestDepth: rng(-6, 10),
-      waist: rng(-10, 10),
-      abdomen: rng(-8, 10),
-      hips: rng(-6, 11),
-      pelvisDepth: rng(-6, 10),
-      arms: rng(-6, 6),
-      headSize: rng(-4, 4),
-      legs: rng(-8, 10),
-      traps: rng(0, 18),
-      deltoids: rng(0, 18),
-      pecs: rng(0, 18),
-      abs: rng(15, 85),
-      lats: rng(0, 16),
-      glutes: rng(0, 24),
-      thighs: rng(-4, 16),
-      calves: rng(-4, 16),
-      biceps: rng(-2, 16),
-      bustSize: isFem ? rng(25, 85) : 0,
-      bustLift: isFem ? rng(-12, 18) : 0,
+      height: isFem ? rng(154, 182) : rng(166, 200),
+      frame: isFem ? rng(0, 22) : rng(76, 100),
+      mass: rng(24, 78),
+      muscle: rng(28, 88),
+      shoulders: rng(-6, 9),
+      chest: rng(-5, 8),
+      chestDepth: rng(-5, 9),
+      waist: isFem ? rng(-14, 2) : rng(-6, 10),
+      abdomen: rng(-6, 8),
+      hips: isFem ? rng(2, 14) : rng(-4, 8),
+      pelvisDepth: rng(-4, 9),
+      ribTaper: isFem ? rng(10, 32) : rng(-4, 8),
+      hipCurve: isFem ? rng(14, 40) : 0,
+      arms: rng(-5, 5),
+      headSize: rng(-3, 3),
+      legs: rng(-4, 10),
+      traps: rng(0, 16),
+      deltoids: rng(0, 16),
+      pecs: rng(0, 16),
+      abs: rng(15, 80),
+      lats: rng(0, 14),
+      glutes: rng(4, 30),
+      gluteLift: rng(4, 24),
+      thighs: rng(-2, 16),
+      calves: rng(-2, 14),
+      biceps: rng(0, 14),
+      bustSize: isFem ? rng(32, 86) : 0,
+      bustLift: isFem ? rng(-10, 18) : 0,
+      bustType: isFem ? pick(['Natural', 'Teardrop', 'Perky', 'Full', 'Athletic']) : 'Natural',
+      hairStyle: pick(isFem ? HAIR_STYLES_FEMALE.slice(1) : HAIR_STYLES_MALE.slice(1)),
+      hairColor: pick(HAIR_COLORS).hex,
       preset: 'Custom',
     })
   }
@@ -877,7 +1343,7 @@ function wire() {
   $('help').onclick = () =>
     modal(
       'Body Studio guide',
-      `<p><strong>Anatomy & Shape</strong> supports both Male and Female figures with Full Anatomy or Mannequin mode, muscular sculpting, bust/chest sliders, and pelvic anatomy controls.</p><p><strong>Image to Human</strong> reconstructs body proportions and pose from 1, 2, 4, or 6 turnaround photos with optional Depth Anything V3 Small or Apple Depth Pro 2 depth refinement.</p><p><strong>Image to 3D</strong> includes neural depth reconstruction powered by Depth Anything V3 Small, Apple Depth Pro 2 Small, Apple Depth Pro V1, and Depth Anything V2.</p><p><strong>Export</strong> the posed mesh as GLB (static or 16-bone rigged), OBJ, STL, or JSON.</p><p>Built with MakeHuman CC0 assets, Three.js, ONNX Runtime Web, and MediaPipe. <button id="credits">View licenses</button></p>`,
+      `<p><strong>Anatomy, Face & Hair</strong> supports full Male & Female sculpting with realistic bust/pelvic controls, face shape & expressions, and 14 procedural 3D hairstyles.</p><p><strong>Skin Gradients & Clothing</strong> includes 12 realistic Fitzpatrick skin tones, Sun-Kissed / Tan-Line body gradients, built-in 3D outfits, and <strong>Image-to-Cloth</strong> with Apple Depth Pro 2 Small & Depth Anything V3 Small relief.</p><p><strong>Image to Human</strong> reconstructs proportions, pose, and optional 3D clothing from 1, 2, 4, or 6 turnaround photos.</p><p><strong>Export</strong> as GLB (static or 16-bone rigged), OBJ, STL, or JSON v3 (see <code>ADDING_BODY.md</code> for AI JSON generation). <button id="credits">View licenses</button></p>`,
     )
   $('dialog').addEventListener('close', () => {
     $('dialog').querySelector('article').ondrop = null
@@ -901,37 +1367,21 @@ function wire() {
     openFile(e.target.files[0])
     e.target.value = ''
   }
+  $('clothImgInput').onchange = (e) => {
+    const f = e.target.files[0]
+    e.target.value = ''
+    if (f) applyClothImageFile(f)
+  }
   async function openFile(f) {
     if (!f) return
     if (f.name.endsWith('.json')) {
       try {
-        const data = JSON.parse(await f.text())
-        if (!['Mech3D Body 1', 'Mech3D Body 2'].includes(data.studio)) throw Error()
-        const v = { ...defaults }
-        for (const [k, val] of Object.entries(defaults)) {
-          if (data.body[k] === undefined) continue
-          if (typeof val !== typeof data.body[k]) throw Error()
-          if (typeof val === 'number' && (!Number.isFinite(data.body[k]) || Math.abs(data.body[k]) > 220))
-            throw Error()
-          v[k] = data.body[k]
-        }
-        change(v)
+        loadBodyJson(JSON.parse(await f.text()))
         toast('Body settings restored')
       } catch {
         toast('Invalid body settings file')
       }
     } else photo(f)
-  }
-  function studio(on) {
-    if (!on) {
-      view?.stop()
-      if (!$('old').srcdoc) $('old').srcdoc = new TextDecoder().decode(bytes('legacyCode'))
-    }
-    $('bodyStudio').hidden = !on
-    $('old').hidden = on
-    $('studio').classList.toggle('active', on)
-    $('legacy').classList.toggle('active', !on)
-    document.querySelector('.actions').hidden = !on
   }
   $('studio').onclick = () => studio(true)
   $('legacy').onclick = () => studio(false)
@@ -980,7 +1430,7 @@ function wire() {
   Object.keys(poses).forEach((name, i) => {
     const b = document.createElement('button')
     b.dataset.pose = name
-    b.innerHTML = `<svg viewBox="-3 0 30 30" fill="currentColor"><circle cx="12" cy="3.5" r="2.65"/><path d="M8 7Q12 6 16 7L14 17H10Z"/><path d="${poseDrawings[i]}" fill="none" stroke="currentColor" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/></svg>${name}`
+    b.innerHTML = `<svg viewBox="-3 0 30 30" fill="currentColor"><circle cx="12" cy="3.5" r="2.65"/><path d="M8 7Q12 6 16 7L14 17H10Z"/><path d="${poseDrawings[i] || poseDrawings[0]}" fill="none" stroke="currentColor" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"/></svg>${name}`
     b.onclick = () => change({ ...poseBase, ...poses[name], pose: name })
     $('poses').append(b)
   })
@@ -993,9 +1443,12 @@ function wire() {
     }
   })
 }
+
 async function init() {
-  await initModel()
   wire()
+  // Open Image to 3D tab by default immediately!
+  studio(false)
+  await initModel()
   view = viewport($('viewport'))
   for (const [name, shape] of Object.entries(malePresets))
     thumbs.male[name] = view.thumbnail({ ...defaults, ...shape })
@@ -1007,6 +1460,8 @@ async function init() {
   window.__mech3d = {
     getParams: () => ({ ...p }),
     setParams: (v) => change(v),
+    loadBodyJson,
+    applyClothImageFile,
     view: (s) => view.view(s),
     setCamera: (o) => view.setCamera(o),
     selectShade,

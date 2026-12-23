@@ -5,29 +5,73 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { skinAttributes } from './geometry.js'
 import { colors } from './view.js'
+import { CLOTH_FABRICS } from './cloth.js'
 
 export async function save(format, group, p, rigged = false) {
   const model = new T.Group()
   model.name = 'Mech3D'
-  const material = new T.MeshStandardMaterial({
-    color: colors[p.color] ?? colors[0],
-    roughness: 0.96 - (p.gloss ?? 12) * 0.006,
+
+  const skinHex =
+    p.customSkinHex && /^#[0-9a-fA-F]{6}$/.test(p.customSkinHex)
+      ? p.customSkinHex
+      : (colors[p.color] ?? colors[2])
+  const skinMat = new T.MeshStandardMaterial({
+    color: skinHex,
+    roughness: 0.94 - (p.gloss ?? 16) * 0.0055,
     metalness: 0,
   })
+  const hairMat = new T.MeshStandardMaterial({
+    color: p.hairColor || '#2e2019',
+    roughness: 0.62 - (p.hairShine ?? 48) * 0.003,
+    metalness: 0.05,
+  })
+  const createdMats = [skinMat, hairMat]
+
   const mc = group.userData.meshCount ?? 3
-  const partNames = ['Body', 'Eye_L', 'Eye_R', 'Pelvic_Anatomy']
   let eyeEndCount = 0
+  let pelvicEndCount = 0
+  let runningCount = 0
+  const rigGeos = []
+
   group.children.slice(0, mc).forEach((obj, i) => {
     const geometry = obj.geometry.clone()
     geometry.deleteAttribute('occlusion')
-    if (i < 3) eyeEndCount += geometry.attributes.position.count
-    const part = new T.Mesh(geometry, material)
-    part.name = partNames[i] ?? 'Part_' + i
+    geometry.deleteAttribute('skinTint')
+    const kind = obj.userData.kind ?? 'skin'
+    const vCount = geometry.attributes.position.count
+
+    if (kind === 'skin' || kind === 'hair') {
+      if (i < 3) eyeEndCount += vCount
+      if (kind === 'skin') pelvicEndCount = runningCount + vCount
+      runningCount += vCount
+      const rigGeo = geometry.clone()
+      rigGeo.deleteAttribute('uv')
+      rigGeos.push(rigGeo)
+    }
+
+    let mat = skinMat
+    if (kind === 'hair') mat = hairMat
+    else if (kind === 'cloth') {
+      const fab = CLOTH_FABRICS[p.clothFabric ?? 'Cotton'] ?? CLOTH_FABRICS.Cotton
+      const cm = new T.MeshStandardMaterial({
+        color: obj.userData.hasClothTex ? '#ffffff' : (obj.userData.clothColor || '#2a3342'),
+        map: obj.userData.hasClothTex ? group.userData.clothTex : null,
+        roughness: fab.roughness,
+        metalness: fab.metalness,
+        side: T.DoubleSide,
+      })
+      createdMats.push(cm)
+      mat = cm
+    }
+
+    const part = new T.Mesh(geometry, mat)
+    part.name = obj.name || 'Part_' + i
     model.add(part)
   })
+
   let data
   if (format === 'GLB') {
-    const target = rigged ? bindRig(model, group.userData.rig, eyeEndCount) : model
+    const target = rigged ? bindRig(rigGeos, skinMat, group.userData.rig, eyeEndCount, pelvicEndCount) : model
     data = await new GLTFExporter().parseAsync(target, { binary: true })
     if (rigged) {
       target.geometry.dispose()
@@ -41,7 +85,8 @@ export async function save(format, group, p, rigged = false) {
     model.updateMatrixWorld(true)
     data = new STLExporter().parse(model, { binary: true })
   }
-  if (format === 'JSON') data = JSON.stringify({ studio: 'Mech3D Body 2', body: p }, null, 2)
+  if (format === 'JSON') data = JSON.stringify({ studio: 'Mech3D Body 3', body: p }, null, 2)
+
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }))
   a.download = (rigged ? 'Mech3D-rigged.' : 'Mech3D-body.') + format.toLowerCase()
@@ -50,14 +95,15 @@ export async function save(format, group, p, rigged = false) {
   a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 30000)
   model.children.forEach((o) => o.geometry.dispose())
-  material.dispose()
+  rigGeos.forEach((g) => g.dispose())
+  createdMats.forEach((m) => m.dispose())
 }
 
-function bindRig(parts, points, eyeEndCount) {
-  const geo = mergeGeometries(parts.children.map((o) => o.geometry))
-  const attrs = skinAttributes(geo.attributes.position.count, eyeEndCount)
+function bindRig(rigGeos, mat, points, eyeEndCount, pelvicEndCount) {
+  const geo = mergeGeometries(rigGeos)
+  const attrs = skinAttributes(geo.attributes.position.count, eyeEndCount, pelvicEndCount)
   for (const [key, attr] of Object.entries(attrs)) geo.setAttribute(key, attr)
-  const model = new T.SkinnedMesh(geo, parts.children[0].material)
+  const model = new T.SkinnedMesh(geo, mat)
   model.name = 'Mech3D'
   const parents = [-1, 0, 1, 2, 2, 4, 5, 0, 7, 8, 2, 10, 11, 0, 13, 14]
   const names = [

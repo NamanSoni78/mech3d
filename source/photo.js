@@ -2,6 +2,7 @@ import { PoseLandmarker } from '@mediapipe/tasks-vision'
 import { Vector3 as V } from 'three'
 import { bytes, unpack, clamp } from './geometry.js'
 import { estimateDepthMap, drawDepthPreview } from './depth.js'
+import { buildClothTextureAtlas, detectImageForegroundBounds } from './cloth.js'
 
 let detector
 async function loadDetector() {
@@ -503,6 +504,16 @@ export function photoDialog(dialog, initial, apply, current, upload) {
       <option value="fit">Estimate from photos</option>
     </select>
   </label>
+  <label class="row" style="margin-bottom:8px">Project clothing from photos
+    <select id="clothTransferMode" class="value">
+      <option value="none">Body anatomy only (no cloth)</option>
+      <option value="street">T-Shirt + Jeans (Texture + Depth)</option>
+      <option value="active">Crop Top + Leggings (Texture + Depth)</option>
+      <option value="long">Long Sleeve + Jeans (Texture + Depth)</option>
+      <option value="swim">Swimwear (Texture + Depth)</option>
+      <option value="suit">Full Bodysuit (Texture + Depth)</option>
+    </select>
+  </label>
   <label class="row" style="margin-bottom:12px">Standing height
     <div class="value"><input type="number" id="fitHeight" min="145" max="210" value="${current.height}"><span>cm</span></div>
   </label>
@@ -525,7 +536,10 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   const slotCanvases = {}
   const slotResults = {}
   let depthCue = null
+  let frontDepthObj = null
+  let backDepthObj = null
   let fused = null
+  const clothTransferSel = $('#clothTransferMode')
   let closed = false
   const slotRev = {}
 
@@ -687,9 +701,19 @@ export function photoDialog(dialog, initial, apply, current, upload) {
         status.textContent = msg
       })
       if (dObj) {
+        frontDepthObj = dObj
         drawDepthPreview(dObj, depthPrevCanvas)
         $('#depthPrevLabel').textContent = dObj.model
-        $('#depthPrevMeta').textContent = `${dObj.width}×${dObj.height} · ${dObj.backend.toUpperCase()} depth relief fused`
+        let metaText = `${dObj.width}×${dObj.height} · ${dObj.backend.toUpperCase()} depth relief fused`
+        // If Back view is also provided (4-side / 6-side), compute back depth too for 360° cloth relief
+        if (slotCanvases.back && clothTransferSel.value !== 'none') {
+          status.textContent = 'Computing back-view depth relief for 360° cloth…'
+          backDepthObj = await estimateDepthMap(slotCanvases.back, depthSel.value, (msg) => {
+            status.textContent = msg
+          }).catch(() => null)
+          if (backDepthObj) metaText += ' · Front + Back 3D cloth'
+        }
+        $('#depthPrevMeta').textContent = metaText
         depthPreviewRow.hidden = false
         depthCue = analyzeNeuralDepth(dObj, slotResults.front, slotCanvases.front)
         updateFusion()
@@ -707,12 +731,39 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     if (!fused || !input.value || !input.reportValidity()) return
     dialog.close()
     const keep = $('#basis').value === 'keep'
-    apply({
-      ...fused,
-      sex: keep ? current.sex : fused.sex,
-      frame: keep ? current.frame : fused.frame,
-      height: limit(+input.value, 145, 210),
-    })
+    const cMode = clothTransferSel.value
+    const clothMap = {
+      street: { clothTop: 'T-Shirt', clothBottom: 'Jeans' },
+      active: { clothTop: 'Crop Top', clothBottom: 'Leggings' },
+      long: { clothTop: 'Long Sleeve', clothBottom: 'Jeans' },
+      swim: { clothTop: 'Bikini Top', clothBottom: 'Bikini Bottom' },
+      suit: { clothTop: 'Bodysuit', clothBottom: 'None' },
+    }
+    let clothTransfer = null
+    if (cMode !== 'none' && slotCanvases.front) {
+      const bounds = detectImageForegroundBounds(slotCanvases.front)
+      const atlasCanvas = buildClothTextureAtlas(slotCanvases.front, slotCanvases.back || null, bounds)
+      clothTransfer = {
+        atlasCanvas,
+        frontCanvas: slotCanvases.front,
+        backCanvas: slotCanvases.back || null,
+        frontDepth: frontDepthObj,
+        backDepth: backDepthObj,
+        bounds,
+        isFullBody: true,
+        sourceLabel: `${Object.keys(slotCanvases).length}-view photo${frontDepthObj ? ' + ' + frontDepthObj.model : ''}`,
+      }
+    }
+    apply(
+      {
+        ...fused,
+        ...(clothMap[cMode] || {}),
+        sex: keep ? current.sex : fused.sex,
+        frame: keep ? current.frame : fused.frame,
+        height: limit(+input.value, 145, 210),
+      },
+      clothTransfer,
+    )
   }
 
   renderGrid()

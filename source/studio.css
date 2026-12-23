@@ -1080,3 +1080,26 @@ dialog.wide {
   grid-template-columns: repeat(5, 1fr);
   gap: 9px;
 }
+
+/* Studio v3 additions: pills, color pickers, toggles, cloth card, scrollable pose dock */
+.dock { max-width: calc(100% - 140px); overflow-x: auto; scrollbar-width: none; }
+.dock::-webkit-scrollbar { display: none; }
+.dock button { flex: 0 0 auto; }
+.swatches { grid-template-columns: repeat(8, 1fr) !important; gap: 6px !important; }
+.swatches button { height: 24px !important; border-radius: 6px !important; }
+.pills { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.pills button { padding: 5px 9px; font-size: 11px; border-radius: 7px; border: 1px solid var(--border); background: #14171d; color: var(--muted); cursor: pointer; transition: .12s; }
+.pills button:hover { color: var(--text); border-color: #363d4d; }
+.pills button.selected { background: rgba(81,239,193,.14); border-color: var(--mint); color: var(--mint); font-weight: 600; }
+.color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 10px; font-size: 12px; color: var(--muted); }
+.color-row input[type="color"] { width: 34px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: transparent; cursor: pointer; }
+.color-row select { background: #14171d; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px; font-size: 12px; max-width: 175px; }
+.toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #14171d; font-size: 12px; color: var(--text); cursor: pointer; }
+.toggle-row input { accent-color: var(--mint); width: 16px; height: 16px; cursor: pointer; }
+.cloth-card { padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: #13161c; margin: 8px 0 12px; }
+.cloth-card .cloth-status { font-size: 11px; color: var(--muted); margin: 6px 0 0; line-height: 1.4; }
+.cloth-card .cloth-actions { display: flex; gap: 6px; margin-top: 8px; }
+.cloth-card .cloth-actions button { flex: 1; font-size: 11.5px; padding: 7px 8px; }
+.hair-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 6px 0 10px; }
+.hair-swatches button { height: 22px; border-radius: 6px; border: 1.5px solid transparent; background: var(--color); cursor: pointer; }
+.hair-swatches button.active { border-color: var(--mint); box-shadow: 0 0 0 1.5px var(--mint); }
