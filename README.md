@@ -1,46 +1,44 @@
-# Mech3D V10 Studio
+# Mech3D Body Studio
 
-**Deterministic, Pure-Math Image-to-3D Mechanical & Architectural Reconstruction Engine**
+Open **index.html** in a current desktop browser with WebGL 2 enabled. Body Studio includes its model, font, shaders, and pose detector. It works offline. The supplied Mech3D V10 application remains available under **Image to 3D**. Its optional neural depth tools may need an internet connection.
 
-![Version](https://img.shields.io/badge/version-10.0-blue.svg)
-![Rendering](https://img.shields.io/badge/WebGL2-Three.js-black.svg)
-![Pipeline](https://img.shields.io/badge/Pipeline-Pure%20Math-emerald.svg)
-![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)
+## Start a figure
 
-**Mech3D V10 Studio** generates crisp, solid 3D models directly from 2D images using deterministic mathematical pipelines rather than black-box generative hallucination or destructive blind mesh smoothing. Engineered for mechanical parts, hard-surface geometry, and architectural structures, V10 preserves sharp creases, planar surfaces, and deep ambient shadows in real time.
+1. Choose a preset under **Shape**. Drag the sliders or enter numbers. Scroll down to adjust shoulders, chest, waist, hips, legs, arms and head size. Height is standing stature in centimeters. Regional percentages adjust the underlying mesh. They are not circumference measurements.
+2. Choose one of five poses below the figure. Use **Pose** for individual joint angles and **Surface** for color and finish. Drag to orbit, Shift-drag to pan, and scroll or pinch to zoom. Double-click to recenter.
+3. For a reference, choose **Fit from photo** or drop an image onto the viewport. Use one front-facing standing adult with the full head and both feet visible. Keep the arms clear of the torso. Review the landmark overlay and enter the person's height. The default retains the selected body frame. You can choose an estimated frame in the dialog.
+4. Select **Export**. To keep editing in Body Studio, save JSON. Reload it with **Load body settings** under Shape or drop it onto the viewport.
 
----
+A single image gives an approximate pose and silhouette. Occlusion, viewing angle, loose clothing and foreshortening can change the result. The mesh does not copy the person's identity, hair, clothes or texture. Use manual controls to refine it. The camera guide shows standing stature even when the figure bends.
 
-## Key Innovations in V10
+## Formats
 
-* **Guided Bilateral Face-Normal Filtering:** Replaces blind Laplacian/Taubin mesh smoothing. Denoises surface micro-jitter while strictly preserving sharp mechanical bevels, dihedral angles, and hard architectural edges.
-* **Sun-Zheng Vertex Reconstruction:** Recomputes vertex positions directly from the filtered face normals, locking flat faces into crisp, solid geometry without volume shrinkage.
-* **L0 Gradient Minimization:** Suppresses low-amplitude texture noise in depth and height fields while keeping high-contrast structural edges razor-sharp.
-* **12-Direction Horizon Ray-Marched Ambient Occlusion (HBAO):** Computes physically grounded multi-directional horizon occlusion across 12 azimuth angles for realistic, deep shadows inside alcoves, recesses, and balconies.
-* **Architectural Snapping:** Aligns near-orthogonal planes and structural edges to clean geometric axes, eliminating organic "melting" artifacts common in image-to-3D pipelines.
-* **Hardened WebGL2 & Worker Runtime:** Resolves prior WebGL context/operational errors and worker connection bottlenecks for stable, high-throughput client-side reconstruction.
+| File | Contents |
+| --- | --- |
+| GLB · Color model | Static posed mesh, Y up, meters, sculpt color |
+| GLB · Rigged body | Same figure with a 16-bone skeleton and up to four weights per vertex. The current pose becomes the bind pose. Use T-pose for a conventional starting point. |
+| OBJ | Static Y-up mesh with normals. One unit equals one meter. |
+| STL | Binary Z-up geometry in millimeters. Check the scale and supports in your slicer. |
+| JSON | Editable parameters and fitted limb directions. No source photo. |
 
----
+The rig groups hands and feet as single units. Extreme poses can cause intersections. The eyes are separate closed surfaces. Check intersections and merge shells as needed before fabrication. The figure is for creative use and approximate visualization.
 
-## Reconstruction Pipeline
+**examples/Athletic.glb** and **examples/Athletic.json** contain the default rig and its settings.
 
-1. **Input Ingestion & Normalization:** Extracts luminance, edge structure, and depth cues from the source image.
-2. **L0 Gradient Minimization:** Flattens surface noise while isolating primary structural boundaries.
-3. **Architectural Snapping:** Regularizes dominant planes and hard-surface alignments.
-4. **Guided Bilateral Face-Normal Filtering:** Smooths face normals across continuous surfaces while halting across sharp creases.
-5. **Sun-Zheng Vertex Reconstruction:** Iteratively updates mesh vertices to conform to the denoised normal field.
-6. **12-Direction Horizon Ray-Marched AO:** Bakes/renders multi-angle horizon occlusion for depth realism.
-7. **Interactive WebGL2 Viewport & Export:** Inspect, orbit, and export the final solid mesh.
+## Rebuild
 
----
+The standalone file is ready to use. To edit and rebuild it, install Node.js 20 or newer and Python 3.10 or newer. Run these commands from the project folder on Linux or macOS.
 
-## Tech Stack
+```sh
+cd source
+npm ci
+python3 build.py
+```
 
-| Layer | Technology |
-| :--- | :--- |
-| **Core Math & Geometry** | Pure TypeScript / Web Workers (Deterministic DSP & Mesh Processing) |
-| **3D Rendering** | WebGL2, Three.js / Custom GLSL Shaders |
-| **Frontend** | Next.js (App Router), React, TypeScript |
-| **Shading & Occlusion** | 12-Direction Horizon Ray-Marched AO |
+The build writes **index.html** in the project root. Keep the original **mech3d-main/index.html** in its subfolder. The build embeds it for Image to 3D.
 
----
+- **geometry.js** blends 18 adult reference shapes, applies region-based offsets, poses joints with dual quaternions, and smooths the mesh using Catmull-Clark subdivision.
+- **body.gz** stores the quad mesh, quantized morphs, joint locations, skinning influences and baked occlusion. **body.json** records the counts and joint order.
+- **photo.js** uses MediaPipe Pose Landmarker Lite for landmarks and segmentation. It estimates limb directions and relative body measurements locally.
+- **view.js** handles Three.js rendering, camera and studio lighting. **app.js**, **studio.html** and **studio.css** implement the interface. **export.js** handles downloads and rigging.
+- **LICENSES.txt** contains third-party credits and licenses, including MakeHuman CC0 geometry, Three.js, Inter, Lucide and MediaPipe.
