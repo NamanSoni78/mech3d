@@ -221,7 +221,7 @@ function blend(p) {
   const femWeight0 = 1 - sex
   // Keep female muscle slider sleek & toned rather than inflating boxy male bulk
   const rawMuscle = ((p.muscle ?? 50) - 50) / 50
-  const effMuscle = rawMuscle * (1 - (rawMuscle > 0 ? 0.72 : 0.22) * femWeight0)
+  const effMuscle = rawMuscle * (1 - (rawMuscle > 0 ? 0.38 : 0.16) * femWeight0)
   const muscle = signed(effMuscle)
   const rawMass = ((p.mass ?? 50) - 50) / 50
   const effMass = rawMass > 0 ? rawMass * (1 - femWeight0 * 0.18) : rawMass
@@ -296,6 +296,18 @@ function blend(p) {
   const pucker = clamp((p.exprPucker ?? 0) / 100, 0, 1)
   const browTilt = clamp((p.exprBrowTilt ?? 0) / 100, -1, 1)
 
+  // Local segment frames keep radial edits perpendicular to the bone, even
+  // on the bent rest arm. Read joint positions before warp changes them.
+  function segment(a,b) {
+    const o=new V().fromArray(pos,(n+a)*3)
+    const d=new V().fromArray(pos,(n+b)*3).sub(o), inv=1/d.lengthSq()
+    return (x,y,z)=>{
+      const u=x-o.x,v=y-o.y,w=z-o.z,t=(u*d.x+v*d.y+w*d.z)*inv
+      return [t,u-d.x*t,v-d.y*t,w-d.z*t]
+    }
+  }
+  const forearm=segment(12,13),shin=segment(15,16),thigh=segment(14,15)
+  const sculpt=k=>clamp(p[k]??0,-20,20)/100
   function warp(i, arm, leg, head, isJoint = false) {
     const k = i * 3
     let x = pos[k],
@@ -569,6 +581,14 @@ function blend(p) {
           nz += fw * 0.021 * fLip
         }
 
+        // Isolate the lower facial third from the orbit and scalp.
+        const mid=fFront*head
+        const lowerFace=smoothstep(.08,.91,-dyEye)*smoothstep(-1.52,-1.05,dyEye)
+        y-=sculpt('faceLength')*.54*lowerFace*head
+        y-=sculpt('noseLength')*.38*bell(dyEye+.32,.117)*bell(ax,.135)*mid
+        nx+=x*sculpt('mouthWidth')*bell(dyEye+.615,.114)*bell(ax,.29)*mid
+        y+=sculpt('browHeight')*.25*bell(dyEye-.164,.063)*bell(ax-.26,.23)*mid
+        nz+=sculpt('cheekVolume')*.34*bell(dyEye+.397,.164)*bell(ax-.40,.16)*mid
         // Jaw width & taper
         if (jawWidthP !== 0) {
           const jawMask = bell(dyEye + 0.66, 0.22) * smoothstep(0.16, 0.54, ax) * head
@@ -642,6 +662,29 @@ function blend(p) {
         y += exprEyeSquint * (0.037 * lower - 0.042 * upper)
         nz += Math.max(0,exprEyeSquint) * 0.012 * (upper + lower)
       }
+    }
+    if (!isJoint) {
+      if(arm>.001){
+        const [u,rx,ry,rz]=forearm(ax,pos[k+1],z)
+        const delta=arm*(sculpt('forearm')*bell(u-.37,.23)+sculpt('wristWidth')*bell(u-.96,.135))
+        nx+=side*rx*delta; y+=ry*delta; nz+=rz*delta
+      }
+      if(leg>.001){
+        const [u,rx,ry,rz]=shin(ax,pos[k+1],z)
+        const ankle=leg*sculpt('ankleWidth')*bell(u-.89,.118)
+        nx+=side*rx*ankle; nz+=rz*ankle; y+=ry*ankle
+        // The medial calf belly ends lower than the lateral head.
+        const a=leg*sculpt('calfPeak')*smoothstep(-.1,-.38,rz)
+        nz-=a*.45*bell(u-.30+.067*Math.tanh(rx*6),.128)
+        const [v,dx,dy,dz]=thigh(ax,pos[k+1],z)
+        const sweep=sculpt('quadSweep')*leg*bell(v-.51,.235)*smoothstep(-.09,.36,dx)
+        nx+=side*dx*sweep; nz+=dz*sweep; y+=dy*sweep
+        nz+=leg*sculpt('kneeForm')*.34*bell(v-.99,.063)*bell(dx,.24)*smoothstep(.04,.31,dz)
+      }
+      const oblique=sculpt('obliques')*torso*bell(t-.37,.162)*smoothstep(.48,1.36,ax)
+      nx+=side*oblique*.56; nz+=oblique*.22*front
+      const collar=bell(t-.968+.019*Math.cos(ax*4),.025)*bell(ax-.83,.54)
+      nz+=sculpt('clavicle')*.32*front*torso*collar
     }
     // Arm length, head size, leg length
     const armOffset = arm * (p.arms ?? 0) * 0.01,

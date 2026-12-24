@@ -1,0 +1,17 @@
+{
+  "studio": "Mech3D Body 3",
+  "body": {
+    "anatomyDetail": "mannequin", "sex": "female", "preset": "Athletic",
+    "height": 167, "muscle": 64, "mass": 54, "shoulders": 3,
+    "forearm": 9, "wristWidth": 3, "calfPeak": 10, "quadSweep": 6,
+    "obliques": 5, "clavicle": 8, "kneeForm": 7, "ankleWidth": 3,
+    "facePreset": "Soft", "jawWidth": 9, "faceLength": 6, "browHeight": 5,
+    "mouthWidth": 7, "cheekVolume": -4, "noseLength": 8, "lipColor": "#984e41",
+    "hairStyle": "French Bob", "hairColor": "#2f201a", "color": 5,
+    "expressionPreset": "Thoughtful", "gazeX": 14, "turn": 8,
+    "pose": "Relaxed", "fit": null,
+    "clothTop": "Jacket", "clothBottom": "Jeans", "clothTopColor": "#a5582d",
+    "clothBottomColor": "#313f43", "clothFabric": "Denim", "clothFit": 55,
+    "clothTrim": 62, "clothWeight": 76, "clothWrinkles": 54
+  }
+}

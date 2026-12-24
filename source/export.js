@@ -6,6 +6,43 @@ import { skinAttributes } from './geometry.js'
 import { colors } from './view.js'
 import { CLOTH_FABRICS } from './cloth.js'
 
+// Bake broad albedo cues, not viewport illumination, into portable linear
+// vertex colors. Keep the garment atlas as the material's base color map.
+function bakeFace(g,attrs,p,base){
+  const f=attrs.faceReference, tint=attrs.skinTint
+  const lip=new T.Color(p.lipColor||base).convertLinearToSRGB()
+  if(!p.lipColor)lip.multiply(new T.Color(.82,.44,.44))
+  const brow=new T.Color(p.hairColor||'#36251b').convertLinearToSRGB().multiplyScalar(.56)
+  const skin=new T.Color(base).convertLinearToSRGB(),c=new T.Color(),mouth=new T.Color(.17,.035,.04)
+  const colors=new Float32Array(f.count*3)
+  const bell=(v,s)=>Math.exp(-.5*(v/s)**2),step=T.MathUtils.smoothstep
+  for(let i=0;i<f.count;i++){
+    const x=Math.abs(f.getX(i)),y=f.getY(i),z=f.getZ(i)
+    c.fromBufferAttribute(tint,i).multiply(skin)
+    if(y>-1.13&&y<.5&&x<.71){
+      const front=step(z,-.28,.054),u=T.MathUtils.clamp((x-.087)/.405,0,1)
+      const arch=.15+.044*Math.sin(u*3.08)-.019*u*u
+      c.lerp(brow,front*.85*bell(y-arch,.031)*step(u,0,.09)*(1-step(u,.72,1)))
+      const lid=Math.hypot((x-.284)/.148,(y+.006)/.053)
+      c.multiplyScalar(1-front*.5*bell(lid-.96,.26)*step(y,-.025,.028))
+      c.lerp(lip,.86*front*bell(y+.616,.067)*(1-step(x,.115,.225)))
+      c.lerp(mouth,step(f.getW(i),.14,.89))
+    }
+    c.setRGB(Math.min(1,c.r),Math.min(1,c.g),Math.min(1,c.b)).convertSRGBToLinear().toArray(colors,i*3)
+  }
+  g.setAttribute('color',new T.BufferAttribute(colors,3))
+}
+function bakeTrim(g,detail,p,kind){
+  const colors=new Float32Array(detail.count*3),trim=(p.clothTrim??45)/100
+  for(let i=0;i<detail.count;i++){
+    const edge=detail.getX(i),mid=Math.abs(detail.getY(i)),height=detail.getZ(i)
+    const zip=kind==='Cloth_Top'&&p.clothTop==='Jacket'&&height>=0&&mid<.048
+    const v=(1-.60*trim*(1-T.MathUtils.smoothstep(edge,.046,.115)))*(zip?.42:1)
+    colors.fill(v,i*3,i*3+3)
+  }
+  g.setAttribute('color',new T.BufferAttribute(colors,3))
+}
+
 export async function save(format, group, p, rigged = false) {
   const model = new T.Group()
   model.name = 'Mech3D'
@@ -41,7 +78,11 @@ export async function save(format, group, p, rigged = false) {
     geometry.deleteAttribute('tailoring')
     geometry.deleteAttribute('strandFlow')
     let mat = skinMat
-    if (kind === 'hair') mat = hairMat
+    if(kind==='skin'&&obj.name==='Body'&&format==='GLB'){
+      bakeFace(geometry,obj.geometry.attributes,p,skinHex)
+      mat=skinMat.clone();mat.color.set(0xffffff);mat.vertexColors=true;createdMats.push(mat)
+    }
+    else if (kind === 'hair') mat = hairMat
     else if (kind === 'teeth') {
       mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.32 })
       createdMats.push(mat)
@@ -70,7 +111,9 @@ export async function save(format, group, p, rigged = false) {
       mat = em
     } else if (kind === 'cloth') {
       const fab = CLOTH_FABRICS[p.clothFabric ?? 'Cotton'] ?? CLOTH_FABRICS.Cotton
+      if(format==='GLB')bakeTrim(geometry,obj.geometry.attributes.tailoring,p,obj.name)
       const cm = new T.MeshStandardMaterial({
+        vertexColors:format==='GLB',
         color: obj.userData.hasClothTex ? '#ffffff' : (obj.userData.clothColor || '#2a3342'),
         map: obj.userData.hasClothTex ? group.userData.clothTex : null,
         roughness: fab.roughness,

@@ -14,6 +14,36 @@ Design a clothed adult game character for Mech3D. Use the brief as the source of
 4. Start from a compatible body preset. Female presets are Game Heroine, Classic, Hourglass, Athletic and Curvy. Male presets are Classic, Athletic, Lean and Broad. A named preset supplies starting values. Specific numeric overrides take priority, including zeros. A partial file starts from defaults rather than the last character in the editor.
 5. Keep a named pose or expression when using its values unchanged. For a variation, inherit the named preset and include only the overrides. For a completely specified manual pose use Custom with every desired joint angle. A pose changes the model, while camera framing remains a viewport choice.
 
+### Creative direction when the brief leaves room
+
+Start with a moment, not a list of sliders. What has the character been doing for the last hour? What have they chosen to wear for it? Pick one readable silhouette, one material contrast and one small expression cue. Preserve specified features. Invent only in the gaps. Do not infer personality, occupation or athletic ability from a face or body shape.
+
+- **Field recordist, listening for a second take:** a boxy rust jacket against dark jeans, a small head turn, gaze slightly ahead of the turn. See `Examples/Field-recordist.json`. For a warmer afternoon change the outer layer to a T-Shirt; preserve face values and palette so the character stays recognizable.
+- **Dance coach, between demonstrations:** a loose pale shirt, dark Bermuda shorts and a weight shift. A small smile with relaxed eyes reads differently from a performance grin. See `Examples/Dance-coach.json`.
+- **For variants:** keep a master identity JSON. Change wardrobe and gesture in separate copies. Compare front, side and back at the same camera distance, then shrink to game-camera scale. If the only difference is lost at that size, change the cut rather than increasing every detail slider. For animation, test the neutral rig before committing to a posed export.
+
+### Sculpt controls for both body bases
+
+These are signed slider values from **-20 to 20**, not centimetres. Start with a 3–6 point change and inspect again. Omission inherits defaults; zero is an explicit override.
+
+| Keys | What to check |
+| --- | --- |
+| `clavicle`, `obliques` | Collarbone relief and side waist fullness. Check the shoulder transition and the profile above the waistband. |
+| `forearm`, `wristWidth` | Adjust volume separately from the joint. Check a bent arm and sleeve cuff. |
+| `quadSweep`, `kneeForm` | Outer thigh contour and kneecap relief. Compare a straight leg with a softly bent one. |
+| `calfPeak`, `ankleWidth` | Calf prominence and ankle taper. Check from behind as well as in profile. |
+| `faceLength`, `cheekVolume` | Lower face length and cheek fullness. Check the jaw at three-quarter view. |
+| `noseLength`, `mouthWidth`, `browHeight` | Set length independently of nose size, width independently of lip fullness, and brow position before expression. |
+
+`lipColor` takes a six-digit hex tint such as `"#984e41"` or `""` for automatic color. Check it under neutral lighting.
+
+### Reference-first workflow
+
+1. Load the character settings, then use **Image to Human → Add portrait**. A single front-facing adult portrait in diffuse light works without a full-body shot. Keep both eyes and jaw visible. Prefer a face wider than 170 pixels for iris sampling. If detection fails, try a closer, straighter crop rather than upscaling a distant face.
+2. The local detector uses 478 landmarks to estimate proportions, not to build a scanned head. Leave **Expression** off for identity fitting. Inspect the eyes, jaw and sampled skin and lip tints before styling hair. Use a profile to guide manual correction of depth. Never invent a `Photo` measurement or embed a photograph in JSON.
+3. For an outfit, add a standing front view. Choose **Estimate colors & cut only** for a clean base or **Estimate outfit + project** to retain visible patterns. The estimator compares colors along the limbs and gaps in the silhouette. Crossed legs, matching skin and fabric tones or shadows can mislead it. Override the cut when needed. If fingers or hair appear on fabric, switch to isolated clothing images below.
+4. Save settings separately from reference images. Round-trip the GLB in your target renderer and inspect seams, cuffs and the back. A projected image supplies color, not modeled buttons, pockets or hidden layers.
+
 ### Fitting order
 
 Set height, frame and mass first. Balance shoulder and pelvis breadth in a front view. In profile adjust chest depth, abdomen and pelvic depth independently. Use waistHeight with waist, and gluteLift with glutes. A higher waist, a stronger back or a raised hip contour should rarely require increasing total mass. Use the rear view to judge shoulder blades and upper hip transitions. Recheck the side silhouette in a relaxed stance before committing to a dynamic pose.

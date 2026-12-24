@@ -60,6 +60,7 @@ const sssWeights = [0.42, 0.46, 0.48, 0.48, 0.46, 0.46, 0.44, 0.42, 0.40, 0.38, 
 // AAA 4K-Feel Procedural PBR Skin Shader (Micro-pores, dual-lobe specular, SSS, per-pixel brows/lips/areola/pelvic/tan-line)
 const surface = new T.ShaderMaterial({
   uniforms: {
+    lipTint: {value:new T.Vector4()},
     tint: { value: new T.Vector3() },
     gloss: { value: 0.22 },
     sss: { value: 0.45 },
@@ -111,6 +112,7 @@ const surface = new T.ShaderMaterial({
   varying vec2 vLimb;
   varying vec4 vFace;
   varying vec3 n,v;
+  uniform vec4 lipTint;
   uniform vec3 tint;
   uniform float gloss;
   uniform float sss;
@@ -265,7 +267,8 @@ const surface = new T.ShaderMaterial({
         if(lipBody > 0.01){
           float lipCrease=0.96+0.04*sin(vFace.x*228.0+noise3(vFace.xyz*42.0)*2.2);
           vec3 lipTone=mix(tint*vec3(0.83,0.42,0.41),vec3(0.46,0.13,0.136),0.23+0.20*uFemWeight)*lipCrease;
-          baseCol=mix(baseCol,lipTone,lipBody*0.76);
+          lipTone=mix(lipTone,lipTint.rgb*lipCrease,lipTint.a);
+          baseCol=mix(baseCol,lipTone,lipBody*0.84);
           localGloss=mix(localGloss,max(gloss,0.62),lipBody*0.88);
           microGrad+=vec3(sin(vFace.x*205.0)*0.016*poreLod*lipBody,0.0,0.0);
         }
@@ -537,6 +540,7 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null, kind
     side: T.DoubleSide,
     uniforms: {
       trimAmount: { value: (trim ?? 45) / 100 },
+      twill:{value:fabricName==='Denim'?1:0},
       zipper: { value: kind === 'Jacket' ? 1 : 0 },
       clothColor: { value: new T.Vector3(col.r, col.g, col.b) },
       roughness: { value: fab.roughness },
@@ -563,7 +567,7 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null, kind
     varying vec3 seams;
     varying vec2 vUv;
     varying vec3 n,v;
-    uniform float trimAmount,zipper;
+    uniform float trimAmount,zipper,twill;
     uniform vec3 clothColor;
     uniform float roughness;
     uniform float sheen;
@@ -580,8 +584,18 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null, kind
       float spec=pow(max(0.,dot(N,normalize(L+V))),mix(64.,10.,roughness))*(1.-roughness)*0.45;
       vec2 grain=vec2(seams.y+seams.z*.24,seams.z)*168.;
       float fade=1.-smoothstep(.4,3.,max(fwidth(grain.x),fwidth(grain.y)));
-      float weave=1.+.043*fade*sin(grain.x)*sin(grain.y);
+      float weave=1.+.058*fade*sin(grain.x)*sin(grain.y);
+      float diagonal=dot(seams.yz,vec2(70.,-52.));
+      weave+=twill*.075*sin(diagonal)*(1.-smoothstep(.8,3.,fwidth(diagonal)));
+      float slub=sin(seams.z*42.+sin(seams.y*7.))*.019;
+      weave+=roughness*slub*(1.-smoothstep(.4,3.,fwidth(seams.z)*42.));
       vec3 albedo=hasMap>.5 ? pow(texture2D(map,vUv).rgb,vec3(1./2.2)) : clothColor;
+      // Temper low-frequency lighting already present in photographed fabric.
+      if(hasMap>.5){
+        vec3 broad=pow(texture2D(map,vUv,3.).rgb,vec3(1./2.2));
+        float luma=dot(broad,vec3(.2126,.7152,.0722));
+        albedo*=clamp(1.+(.42-luma)*.18,.92,1.08);
+      }
       float edge=clamp(fwidth(seams.x),.004,.042);
       float tape=1.-smoothstep(.086-edge,.086+edge,seams.x);
       float stitch=1.-smoothstep(.007,.007+edge,abs(seams.x-.117));
@@ -589,9 +603,9 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null, kind
       float mid=abs(seams.y);
       float zip=zipper*step(0.,seams.z)*(1.-smoothstep(.035,.05,mid));
       albedo*=weave*(1.-.40*tape*trimAmount-.48*zip);
-      albedo+=vec3(.96,.90,.79)*trimAmount*(stitch*.47*thread+zip*.65*thread);
+      albedo+=vec3(.96,.90,.79)*trimAmount*(stitch*.28*thread+zip*.55*thread);
       vec3 diff=vec3(.28,.29,.31)+vec3(.72,.70,.68)*key*contrast+vec3(.22,.24,.27)*fill+.06*N.y;
-      vec3 c=albedo*diff+vec3(.96,.98,1.)*(spec+rim*sheen*0.32);
+      vec3 c=albedo*diff+vec3(.96,.98,1.)*(spec+rim*sheen*0.22);
       gl_FragColor=vec4(c,1.);
     }`,
   })
@@ -608,6 +622,8 @@ function tint(p, shaderMeta = null) {
     isSkin = 1.0
   }
   const color = new T.Color(colorHex).convertLinearToSRGB()
+  const lip=new T.Color(p.lipColor||'#aa5555').convertLinearToSRGB()
+  surface.uniforms.lipTint.value.set(lip.r,lip.g,lip.b,p.lipColor?1:0)
   surface.uniforms.tint.value.set(color.r, color.g, color.b)
   surface.uniforms.gloss.value = (p.gloss ?? 22) / 100
   surface.uniforms.sss.value = sssVal

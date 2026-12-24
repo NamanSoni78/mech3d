@@ -18,7 +18,7 @@ with sync_playwright() as pw:
     page.goto('http://127.0.0.1:%d/index.html'%server.server_port,wait_until='commit')
     page.wait_for_function('!!window.__mech3d')
     page.context.set_offline(True)
-    assert page.evaluate('legacy.classList.contains("active") && __mech3d.getParams().anatomyDetail==="mannequin" && __mech3d.getParams().sex==="male"')
+    assert page.evaluate('studio.classList.contains("active") && __mech3d.getParams().anatomyDetail==="mannequin" && __mech3d.getParams().sex==="male"')
     page.evaluate('__mech3d.switchStudio()')
     page.wait_for_timeout(350)
     for f in sorted((args.root/'Examples').glob('*.json')):
@@ -63,6 +63,7 @@ with sync_playwright() as pw:
             doc=json.loads(buf[20:20+struct.unpack('<I',buf[12:16])[0]])
             print(label,len(doc['meshes']),len(doc['materials']),len(doc.get('images',[])))
             assert doc.get('images') and len(doc['meshes'])>=6
+            assert all("COLOR_0" in m["primitives"][0]["attributes"] for m in doc["meshes"] if m.get("name","")=="Body" or m.get("name","").startswith("Cloth_"))
             if label=='Rigged':
                 assert all(len(s['joints'])==16 for s in doc['skins'])
                 assert all('WEIGHTS_0' in m['primitives'][0]['attributes'] for m in doc['meshes'])

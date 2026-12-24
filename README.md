@@ -2,14 +2,15 @@
 
 Open **index.html** in a current browser with WebGL 2, WebAssembly SIMD and DecompressionStream. If the browser restricts local files, run `python3 -m http.server 8080 --bind 127.0.0.1` in this folder and visit `http://127.0.0.1:8080/`. No build is required to use the supplied app.
 
-Image to 3D opens first. Its original code is preserved in source/legacy.html. Body Studio starts in Male / Mannequin with a T-shirt and jeans. Drop any file in Examples onto the Body Studio viewport to try it.
+Body Studio opens first. Append `#legacy` to the URL to start in the original Image to 3D tool. Its code is preserved in source/legacy.html. Body Studio starts in Male / Mannequin with a T-shirt and jeans. Drop any file in Examples onto the Body Studio viewport to try it.
 
 ## Editing
 
 - **Shape** has shortcuts for Torso, Face, Expression and Hair. These also frame the selected region. Use the focus tool to return to the whole character. Drag to orbit, Shift-drag to pan, and scroll to zoom. Individual reset arrows restore the starting values for the current sex.
 - **Pose** offers 18 starting poses, adjustable elbow planes, wrist rotation and joint angles. Use a modest stance for long dresses. An imported photo can control the limbs until you choose manual posing.
 - **Surface** includes 19 skin colors and five clay swatches, custom color, skin variation, freckle density, gloss and adjustable tan masks. Clothes includes dress combinations, garment colors, trim contrast, hem length and skirt flare.
-- **Image to Human** accepts 1, 2, 4 or 6 slots. Start with a clear standing front view. Body fitting estimates proportions and pose from landmarks and silhouettes. Enter actual standing height. Add a profile for two views.
+- **Image to Human → Add portrait** fits facial proportions and colors from a front-facing portrait locally. Optionally enable Expression. Apply a portrait alone to leave the body, pose and clothes unchanged. This estimates slider values, not an exact likeness or skin texture.
+- **Image to Human** accepts 1, 2, 4 or 6 body views. Try Estimate colors & cut only before projecting the photo onto the garment. Review the estimated cut and adjust if necessary. Start with a clear standing front view. Body fitting estimates proportions and pose from landmarks and silhouettes. Enter actual standing height. Add a profile for two views.
 - **Surface → Clothes → Add photos** accepts 1, 2, 4 or 6 images. Two garment images mean front and back. Use separate PNGs named front, back, left, right, top and bottom. Select the target and depth setting before uploading. See [ADDING_BODY.md](ADDING_BODY.md) for the exact directions, image prompt and JSON examples.
 - **Depth Anything V3 Small** runs locally in the full Body Studio build. Select this model for offline depth. Image to Human also needs Run Depth Refinement. The optional Apple model choices and the separate original Image to 3D tab may need network access. Large models can take time on CPU. Texture Only skips inference.
 

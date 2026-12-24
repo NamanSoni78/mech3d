@@ -583,6 +583,9 @@ const poseDrawings = [
 const defaults = {
   sex: 'male',
   anatomyDetail: 'mannequin',
+  faceLength:0, noseLength:0, mouthWidth:0, browHeight:0, cheekVolume:0, lipColor:'',
+  forearm:0, wristWidth:0, ankleWidth:0, calfPeak:5, quadSweep:4, kneeForm:5, clavicle:6, obliques:0,
+  clothWeight:50,
   arms: 0,
   headSize: 0,
   neck: 0,
@@ -697,8 +700,15 @@ function refresh() {
   panel()
   hist()
 }
+function snapshot(){return {body:{...p},image:view.getClothImage(),status:clothStatusText}}
 function remember() {
-  prior.push({ ...p })
+  prior.push(snapshot())
+  // Keep no more than two older texture sets, even after many slider changes.
+  const seen=new Set()
+  for(let i=prior.length-1;i>=0;i--){
+    if(prior[i].image)seen.add(prior[i].image)
+    if(seen.size>2){prior.splice(0,i+1);break}
+  }
   if (prior.length > 60) prior.shift()
   later = []
   hist()
@@ -711,9 +721,14 @@ function change(values) {
 }
 function undo(from, to) {
   if (!from.length) return
-  to.push(p)
-  p = from.pop()
-  refresh()
+  pending=null;clothRequest++
+  to.push(snapshot())
+  const past=from.pop()
+  p=past.body;clothStatusText=past.status
+  cancelAnimationFrame(frame);frame=0
+  view.update(p,past.image,past.image!==view.getClothImage())
+  panel();hist()
+  document.querySelectorAll('[data-pose]').forEach(b=>b.classList.toggle('active',b.dataset.pose===p.pose))
 }
 function toast(s) {
   clearTimeout(toastTimer)
@@ -871,6 +886,8 @@ function panel() {
     slider('waistHeight', 'Waist height', -20, 20)
     slider('lowerAbdomen', 'Lower abdomen', -20, 20)
     slider('iliacWidth', 'Upper hip width', -20, 20)
+    slider('clavicle','Collarbone relief',-20,20)
+    slider('obliques','Side waist fullness',-20,20)
     title('Proportions')
     for (const [k, l, a] of [
       ['shoulders', 'Shoulder width', 16],
@@ -898,6 +915,12 @@ function panel() {
     slider('thighs', 'Thighs & quads', -20, 32)
     slider('calves', 'Calves', -20, 30)
     slider('biceps', 'Biceps & arms', -20, 30)
+    slider('forearm','Forearm volume',-20,20)
+    slider('wristWidth','Wrist width',-20,20)
+    slider('quadSweep','Outer thigh sweep',-20,20)
+    slider('kneeForm','Kneecap relief',-20,20)
+    slider('calfPeak','Calf peak',-20,20)
+    slider('ankleWidth','Ankle width',-20,20)
 
     if (p.sex === 'female' || p.frame < 50) {
       title('Bust anatomy')
@@ -952,6 +975,14 @@ function panel() {
     pills(Object.keys(FACE_PRESETS), p.facePreset ?? 'Classic', (v) =>
       change({ facePreset: v, ...FACE_PRESETS[v] }),
     )
+    slider('faceLength','Lower face length',-20,20)
+    slider('cheekVolume','Cheek fullness',-20,20)
+    slider('noseLength','Nose length',-20,20)
+    slider('mouthWidth','Mouth width',-20,20)
+    slider('browHeight','Brow height',-20,20)
+    add(`<div class="color-row"><span>Lip tint</span><input type="color" aria-label="Lip tint" id="lipPick" value="${p.lipColor||'#a85451'}"><button id="lipReset" class="border">Natural</button></div>`)
+    el.querySelector('#lipPick').onchange=e=>change({lipColor:e.target.value})
+    el.querySelector('#lipReset').onclick=()=>change({lipColor:''})
     slider('jawWidth', 'Jaw width', -25, 25)
     slider('chinShape', 'Chin projection', -25, 25)
     slider('cheekbones', 'Cheekbones', -25, 25)
@@ -1106,6 +1137,7 @@ function panel() {
 
     pills(Object.keys(CLOTH_FABRICS), p.clothFabric ?? 'Cotton', (v) => change({ clothFabric: v }))
     slider('clothFit', 'Garment looseness / fit', 0, 100)
+    slider('clothWeight','Fabric weight',0,100)
     slider('clothWrinkles', 'Fabric folds & wrinkles', 0, 100)
 
     slider('clothTrim', 'Binding & stitch contrast', 0, 100)
@@ -1141,6 +1173,7 @@ function panel() {
     el.querySelector('#uploadClothImgBtn').onclick = () => $('clothImgInput').click()
     el.querySelector('#clearClothImgBtn').onclick = () => {
       clothRequest++
+      remember()
       view.setClothImage(null)
       clothStatusText = 'Cloth image cleared.'
       panel()
@@ -1246,8 +1279,8 @@ async function applyClothImageFile(files, depthMode = clothDepthModel, target = 
     const changes = {}
     if (target !== 'Bottom' && p.clothTop === 'None') changes.clothTop = 'T-Shirt'
     if (target !== 'Top' && p.clothBottom === 'None') changes.clothBottom = 'Jeans'
+    remember()
     if (Object.keys(changes).length) {
-      remember()
       Object.assign(p, changes)
     }
     view.setClothImage(imgData)
@@ -1310,7 +1343,13 @@ function photo(file) {
   photoDialog(
     d,
     file,
-    (values, clothTransfer) => {
+    (values, clothTransfer, onlyFace, clearMap) => {
+      if (onlyFace) {
+        change(values)
+        view.view('Portrait')
+        toast('Portrait fitted · Shape → Face to refine')
+        return
+      }
       const merged = {
         ...p,
         ...poseBase,
@@ -1319,7 +1358,7 @@ function photo(file) {
         pose: values.fit ? 'Photo' : 'Relaxed',
         preset: 'Photo',
         color: p.color,
-        customSkinHex: p.customSkinHex,
+        customSkinHex: values.customSkinHex ?? p.customSkinHex,
         gloss: p.gloss,
         lighting: p.lighting,
         hairStyle: p.hairStyle,
@@ -1327,6 +1366,8 @@ function photo(file) {
       }
       remember()
       Object.assign(p, merged)
+      clothRequest++
+      if(clearMap){view.setClothImage(null);clothStatusText='Estimated fabric palette · no projection'}
       if (clothTransfer) {
         view.setClothImage(clothTransfer)
         clothStatusText = `Projected from ${clothTransfer.sourceLabel}`
@@ -1369,12 +1410,16 @@ function loadBodyJson(data) {
     if (k === 'sex' && !['male','female'].includes(incoming)) continue
     if (k === 'color' && !colors[incoming]) continue
     if (k === 'height' && (incoming < 145 || incoming > 210)) continue
-    if (['hairColor','eyeColor','customSkinHex','clothTopColor','clothBottomColor'].includes(k) &&
+    if (['lipColor','hairColor','eyeColor','customSkinHex','clothTopColor','clothBottomColor'].includes(k) &&
         incoming && !/^#[0-9a-f]{6}$/i.test(incoming)) continue
     v[k] = incoming
   }
   if (!CLOTH_TOPS.includes(v.clothTop) || !CLOTH_BOTTOMS.includes(v.clothBottom)) throw Error('Unknown garment')
+  clothRequest++
   change(v)
+  if(view.getClothImage()){
+    view.setClothImage(null);clothStatusText='Reattach the garment photos for these settings.';panel()
+  }
   return v
 }
 
@@ -1398,8 +1443,11 @@ function wire() {
   $('redo').onclick = () => undo(later, prior)
   $('reset').onclick = () => {
     clothRequest++
+    remember()
+    Object.assign(p,defaults)
     view.setClothImage(null)
-    change(defaults)
+    clothStatusText='Add photos to project a garment or an outfit.'
+    refresh()
     view.view('Home')
     selectShade('Solid')
   }
@@ -1478,7 +1526,7 @@ function wire() {
   $('help').onclick = () =>
     modal(
       'Body Studio guide',
-      `<p><strong>Anatomy, Face & Hair</strong> supports full Male & Female sculpting with realistic bust/pelvic controls, face shape & expressions, and customizable procedural hairstyles.</p><p><strong>Skin Gradients & Clothing</strong> includes 19 skin tones, Sun-Kissed / Tan-Line body gradients, built-in 3D outfits, and <strong>Image-to-Cloth</strong> with Apple Depth Pro 2 Small & Depth Anything V3 Small relief.</p><p><strong>Image to Human</strong> estimates proportions, pose, and optional 3D clothing from 1, 2, 4, or 6 turnaround photos.</p><p><strong>Export</strong> as GLB (static or 16-bone rigged), OBJ, STL, PNG (3840 px long edge), or JSON v3 (see <code>ADDING_BODY.md</code> for AI JSON generation). <button id="credits">View licenses</button></p>`,
+      `<p><strong>Anatomy, Face & Hair</strong> supports full Male & Female sculpting with realistic bust/pelvic controls, face shape & expressions, and customizable procedural hairstyles.</p><p><strong>Skin Gradients & Clothing</strong> includes 19 skin tones, Sun-Kissed / Tan-Line body gradients, built-in 3D outfits, and <strong>Image-to-Cloth</strong> with Apple Depth Pro 2 Small & Depth Anything V3 Small relief.</p><p><strong>Image to Human</strong> fits proportions and pose from standing photos. Add a frontal portrait for editable facial proportions, colors and optional expression. Estimated outfits use existing cuts; use Surface to refine fit, folds and weight.</p><p><strong>Export</strong> as GLB (static or 16-bone rigged), OBJ, STL, PNG (3840 px long edge), or JSON v3 (see <code>ADDING_BODY.md</code> for AI JSON generation). <button id="credits">View licenses</button></p>`,
     )
   $('dialog').addEventListener('close', () => {
     $('dialog').querySelector('article').ondrop = null
@@ -1582,8 +1630,7 @@ function wire() {
 
 async function init() {
   wire()
-  // Open Image to 3D tab by default immediately!
-  studio(false)
+  studio(location.hash !== '#legacy')
   await initModel()
   view = viewport($('viewport'))
   if (!Object.keys(thumbs.male).length) {

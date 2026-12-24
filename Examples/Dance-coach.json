@@ -1,0 +1,17 @@
+{
+  "studio": "Mech3D Body 3",
+  "body": {
+    "anatomyDetail": "mannequin", "sex": "male", "preset": "Lean",
+    "height": 178, "frame": 78, "muscle": 69, "mass": 42, "neck": 3,
+    "clavicle": 11, "obliques": 4, "quadSweep": 12, "kneeForm": 8,
+    "calfPeak": 15, "ankleWidth": -5, "forearm": 5, "wristWidth": -4,
+    "facePreset": "Classic", "browHeight": -5, "noseLength": 6, "mouthWidth": 8,
+    "faceLength": -6, "cheekVolume": 9, "jawWidth": -5,
+    "expressionPreset": "Smile", "exprSmile": 32, "exprEyeSquint": 12,
+    "hairStyle": "Curly Fade", "hairColor": "#231e1b", "color": 8,
+    "pose": "Contrapposto", "fit": null,
+    "clothTop": "T-Shirt", "clothBottom": "Bermuda", "clothTopColor": "#d8cbb0",
+    "clothBottomColor": "#334749", "clothFabric": "Cotton", "clothFit": 47,
+    "clothTrim": 42, "clothWeight": 35, "clothWrinkles": 65
+  }
+}

@@ -272,13 +272,48 @@ function finishGarment(verts, indices, pattern, details, image, relief, scale) {
   g.setAttribute('position', new BufferAttribute(new Float32Array(verts), 3))
   g.setIndex(indices)
   g.computeVertexNormals()
+  // Turn a facing inward on each open cut. Keep separate rim vertices so
+  // smoothing the facing does not roll normals across the pattern edge.
+  function bindEdges(geometry) {
+    const edge=new Map(), idx=geometry.index.array,attrs=geometry.attributes
+    const N=attrs.position.count, ix=Array.from(idx)
+    // Pair by original vertex, not atlas vertex, to ignore UV splits.
+    const original=indices
+    for(let j=0;j<idx.length;j++){
+      const k=j%3===2?j-2:j+1,a=original[j],b=original[k]
+      if(!edge.delete(b*N+a))edge.set(a*N+b,[idx[j],idx[k]])
+    }
+    const data=Object.fromEntries(Object.entries(attrs).map(([k,a])=>[k,Array.from(a.array)]))
+    const pairs=new Map()
+    function rim(i){
+      if(pairs.has(i))return pairs.get(i)
+      const v=data.position.length/3
+      for(const [key,a] of Object.entries(attrs)){
+        for(let layer=0;layer<2;layer++)for(let k=0;k<a.itemSize;k++){
+          let val=a.array[i*a.itemSize+k]
+          if(key==='position')val-=layer*scale*.023*attrs.normal.array[3*i+k]
+          data[key].push(val)
+        }
+      }
+      pairs.set(i,v);return v
+    }
+    for(const [a,b] of edge.values()){
+      const u=rim(a),v=rim(b)
+      ix.push(v,u,u+1,v,u+1,v+1)
+    }
+    const originalNormals=attrs.normal.array
+    for(const [key,values] of Object.entries(data)) geometry.setAttribute(key,new BufferAttribute(new Float32Array(values),attrs[key].itemSize))
+    geometry.setIndex(ix);geometry.computeVertexNormals()
+    geometry.attributes.normal.array.set(originalNormals)
+    return geometry
+  }
   const panels = image?.atlasCanvas?.panels
   const uv = []
   if (!panels) {
     for (let i = 0; i < pattern.length; i += 3) uv.push(pattern[i], pattern[i + 1])
     g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2))
     g.setAttribute('tailoring', new BufferAttribute(new Float32Array(details), 3))
-    return g
+    return bindEdges(g)
   }
   const copy = [], normals = [], trim = [], out = [], cache = new Map()
   const normal = g.attributes.normal.array
@@ -350,7 +385,7 @@ function finishGarment(verts, indices, pattern, details, image, relief, scale) {
   g.setIndex(out)
   for (const [name, data, size] of [['position', copy, 3], ['normal', normals, 3], ['uv', uv, 2], ['tailoring', trim, 3]])
     g.setAttribute(name, new BufferAttribute(new Float32Array(data), size))
-  return g
+  return bindEdges(g)
 }
 
 // Use the envelope of posed hips and legs at each level. Smooth the
@@ -363,6 +398,7 @@ function skirtLength(kind, p, J, len) {
 
 function skirt(ctx, kind, image) {
   const { P, rest, arm, p, len, J, unit, floor, correction, bounds } = ctx
+  const weight=clamp((p.clothWeight??50)/100,0,1)
   const pleated = kind === 'Pleated Skirt'
   const top = J.pelvis.y + .245 * len
   const drop = skirtLength(kind,p,J,len)
@@ -390,13 +426,14 @@ function skirt(ctx, kind, image) {
     const flare = (.22 + (p.clothFlare ?? 35) * .018) * Math.pow(t, 1.65)
     for (let j = 0; j < columns; j++) {
       const a = j * Math.PI * 2 / columns
-      const fold = Math.sin(a * (pleated ? 16 : 8) + (pleated ? 0 : t * 1.2)) * smoothstep(.07, .83, t)
+      const wave=a*(pleated?16:8)+(pleated?0:t*1.2+.36*Math.sin(3*a+t))
+      const fold=(Math.sin(wave)+.23*Math.sin(2*wave+.68))*smoothstep(.07,.83,t)*(1.25-.53*weight)
       const extra = unit * (.12 + flare + (p.clothFit ?? 28) * .001 +
         fold * (pleated ? .12 : .03) * (.3 + (p.clothWrinkles ?? 36) / 70))
       const curve = x => Math.sign(x) * Math.pow(Math.abs(x), .80)
       const x = (width + extra) * curve(Math.sin(a))
       const z = (front + back) / 2 + ((front - back) / 2 + extra) * curve(Math.cos(a))
-      verts.push(x, y, z)
+      verts.push(x, y+unit*.022*fold*t*t, z)
       pattern.push(.5 + x / (2 * (width + extra)), bounds(t, top - t * drop), .5 + .5 * Math.cos(a))
       details.push(Math.min(t, 1-t) * drop, x / unit, t * drop)
       if (i) {
@@ -448,6 +485,8 @@ function garment(ctx, kind, isTop, image) {
   const legLength = upper - J['l-ankle'].y
   const hem = (p.clothHem ?? 0) / 100 * len
   const fit = (p.clothFit ?? 28) / 100, folds = (p.clothWrinkles ?? 36) / 100
+  const weight=clamp((p.clothWeight??50)/100,0,1)
+  const stiffness=clamp(weight*.63+({Denim:.32,Leather:.36,Silk:.03,Cotton:.19,Spandex:.08}[p.clothFabric]??.2),0,1)
   const jacket = kind === 'Jacket', suit = kind === 'Bodysuit'
   const cropped = kind === 'Crop Top', tank = kind === 'Tank Top'
   const sport = kind === 'Sports Bra' || kind === 'Bikini Top'
@@ -505,7 +544,7 @@ function garment(ctx, kind, isTop, image) {
   }
   const verts = [], pattern = [], indices = [], details = []
   if (drape) {
-    const limit = (.78 - .45 * fit) * len / 56
+    const limit = (.62 - .29 * fit - .20*stiffness) * len / 56
     for (let j=62; j>=0; j--) envelope[j] = Math.max(envelope[j], envelope[j+1]-limit)
     for (let j=1; j<64; j++) envelope[j] = Math.max(envelope[j], envelope[j-1]-len/46)
     for (let pass=0; pass<4; pass++) {
@@ -527,15 +566,22 @@ function garment(ctx, kind, isTop, image) {
     const v = (maxY-y) / Math.max(.01,maxY-minY)
     const gather = isTop ? bell(y-py-.95,.55) + arm[i]*bell(y-elbow.y,.48) :
       bell(y-J['l-knee'].y,.6) + bell(y-end,.35) + bell(y-py+.62,.4)
-    const phase = y * 12 + Math.sin(x * 2.2 + z) * 2.6
-    const ripple = (.011 + .046 * gather) * folds * (.67*Math.sin(phase) + .33*Math.sin(phase*1.67))
+    const phase=y*(12-5*stiffness)+Math.sin(x*2.2+z)*2.6
+    const side=Math.abs(x), waist=(y-py)/len
+    const fall=isTop?smoothstep(.76,.16,waist)*(1-arm[i]):bell(y-end,.78)
+    const sweep=Math.sin(8*x+1.3*z+.48*y+Math.sin(y*1.7+x))
+    const crease=Math.sin(phase)+.27*Math.sin(phase*2+.9)
+    const ripple=folds*(fitted?.36:1)*(.73+.56*fit)*smoothstep(.01,.22,dist)*(
+      (.012+.061*gather)*crease+fall*(.048+.038*fit)*sweep+
+      .028*bell(side-1,.48)*Math.sin(5*y+4*side+z))
     // Tops sit outside the waistband. Reduce offset on opposing inner-leg
     // surfaces to prevent inverted faces on a close stance.
     const layer = isTop && !suit && !cropped && !sport ? .08 * (1-smoothstep(.2,.48,(y-py)/len)) : 0
-    const thickness = fitted ? .037 + fit*.042 : jacket ? .12 + fit*.14 : .066 + fit*.10
+    const thickness = fitted ? .037 + fit*.042 : (.065+.05*weight+fit*.155)*(jacket?1.48:1)
+    const slack = drape ? (1-arm[i])*bell(waist-.31,.23)*(.045+.19*fit)*smoothstep(.6,1.45,side) : 0
     const ease = !isTop && leg[i] > .25 ? .52 + .48*smoothstep(0,.43,Math.abs(x)) : 1
     const tuck = tucked ? smoothstep(.23,.31,(y-py)/len) : 1
-    const offset = Math.max(.024, (thickness + layer + ripple + .018 * bell(dist,.065))*tuck) * unit * ease
+    const offset = Math.max(.024, (thickness + slack + layer + ripple + .024 * bell(dist,.06))*tuck) * unit * ease
     const index = verts.length/3
     for (let k=0;k<3;k++) {
       contact.push(mix(normal,k))
@@ -544,13 +590,18 @@ function garment(ctx, kind, isTop, image) {
     if (drape && z > .1 && arm[i] < .4) {
       const h = (y-py)/len
       const weight = smoothstep(.1,.56,z) * (1-smoothstep(.96,1.62,Math.abs(x))) *
-        smoothstep(.09,.39,h) * (1-smoothstep(.77,.93,h)) * (1-smoothstep(.08,.4,arm[i]))
-      const target = envelope[row(y)] - .125*x*x + .026
+        smoothstep(.045,.26,h) * (1-smoothstep(.77,.93,h)) * (1-smoothstep(.08,.4,arm[i]))
+      const s=clamp((y-py)/len*56,0,62.999),row0=Math.floor(s)
+      const target=envelope[row0]+(envelope[row0+1]-envelope[row0])*(s-row0)-.108*x*x+.042
       const span = Math.max(0,target-z) * unit * weight * (.84 + .16*fit)
       const angle = yaw * smoothstep(.06,.63,h)
       verts[3*index] += Math.sin(angle) * span
       verts[3*index+1] -= Math.sin(lean) * span
       verts[3*index+2] += Math.cos(angle) * Math.cos(lean) * span
+    }
+    if(!isTop&&!fitted&&z>.1){
+      const bridge=bell(x,.42)*bell(waist+.085,.122)*smoothstep(.1,.6,z)
+      verts[3*index+2]+=unit*bridge*(.14+.16*fit)
     }
     const aspect = image?.isFullBody ? 2.65 : isTop && !tank && !sport ? 2.48 : 2.08
     pattern.push(.5 + x/(width*aspect), bounds(v,y), .5 + z/(depth*2.02))
@@ -574,7 +625,7 @@ function garment(ctx, kind, isTop, image) {
       if (poly.length === 4) indices.push(poly[0],poly[2],poly[3])
     }
   }
-  relaxFabric(verts, indices, details, contact, unit, fitted ? 3 : isTop ? 12 : 7)
+  relaxFabric(verts, indices, details, contact, unit, fitted ? 3 : Math.round((isTop?8:6)+stiffness*8))
   return finishGarment(verts, indices, pattern, details, image, (p.clothDepthRelief ?? 60)/100, unit)
 }
 

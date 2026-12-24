@@ -7,7 +7,7 @@ font=b64(P('node_modules/@fontsource-variable/inter/files/inter-latin-wght-norma
 src=src.replace('__STYLE__',P('studio.css').read_text().replace('__FONT__',font))
 data={'morphs':P('body.gz').read_bytes(),'legacyCode':P('legacy.html').read_bytes(),'licenses':P('LICENSES.txt').read_bytes()}
 if not os.getenv('QUICK'):
- data.update(poseModel=P('pose.task').read_bytes())
+ data.update(faceModel=P('face.task').read_bytes(),poseModel=P('pose.task').read_bytes())
  for k,ext in [('loader','js'),('wasm','wasm')]:
   data[k]=gzip.compress(P('node_modules/@mediapipe/tasks-vision/wasm/vision_wasm_internal.'+ext).read_bytes(),mtime=0)
 if not os.getenv('QUICK') and not os.getenv('LITE'):

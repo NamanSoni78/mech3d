@@ -358,3 +358,8 @@ https://huggingface.co/onnx-community/depth-anything-v3-small
 ONNX Runtime Web 1.22.0, Microsoft Corporation, MIT.
 https://github.com/microsoft/onnxruntime/tree/v1.22.0
 The offline build embeds the original files compressed with gzip.
+
+Face fitting: Google MediaPipe Face Landmarker float16 version 1 (unmodified).
+Copyright Google LLC and the MediaPipe authors. Apache License 2.0.
+https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker

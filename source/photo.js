@@ -4,6 +4,7 @@ import { bytes, unpack, clamp } from './geometry.js'
 import { estimateDepthMap, drawDepthPreview } from './depth.js'
 import { buildClothTextureAtlas, detectImageForegroundBounds } from './cloth.js'
 
+import {portrait,outfit} from './portrait.js'
 let detector
 async function loadDetector() {
   const files = await Promise.all(['loader', 'wasm'].map(unpack))
@@ -187,9 +188,17 @@ function analyzeFrontOrBack(data, canvas, isBack = false) {
   waist = clamp(waist, 0.115, 0.245)
   hips = clamp(hips, 0.15, 0.28)
 
+  const clothes=isBack?null:outfit(canvas,{points,length,S,H,good},confidence)
+  // Carry person alpha separately; don't feed a cutout to the depth network.
+  const cutout=document.createElement('canvas')
+  cutout.width=w;cutout.height=h
+  const ctx=cutout.getContext('2d'),rgba=canvas.getContext('2d').getImageData(0,0,w,h)
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++) rgba.data[(y*w+x)*4+3]*=clamp((confidence(x,y)-.32)*3,0,1)
+  ctx.putImageData(rgba,0,0)
   drawOverlay(canvas, points, good, isBack ? '#78adff' : '#51efc1')
 
   const result = {
+    clothes,cutout,
     kind: isBack ? 'back' : 'front',
     shoulder,
     chest,
@@ -474,7 +483,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   dialog.classList.add('wide')
   const article = dialog.querySelector('article')
   article.innerHTML = `
-  <p style="margin-bottom:10px">Estimate a 3D body from <strong>1, 2, 4, or 6</strong> turnaround photos. Multi-side views fuse front/back widths with side-profile depth, posture, and volume.</p>
+  <p>Use a standing front view for proportions and clothing, or add a portrait alone to update just the face.</p>
   <div class="mv-bar">
     <span>View setup</span>
     <div class="choices mv-modes" id="mvModes">
@@ -485,6 +494,13 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     </div>
   </div>
   <div class="mv-grid cols-1" id="mvGrid"></div>
+  <div class="portraitBar">
+    <button id="pickFace" class="border">Add portrait</button><input id="portraitFile" type="file" accept="image/*" hidden>
+    <span id="faceResult" role="status">Optional · front view, neutral light</span>
+    <button id="clearFace" hidden>Remove</button>
+  </div>
+  <div class="portraitBar"><label><input id="matchFace" type="checkbox" checked> Match face & tone</label>
+    <label><input id="matchExpr" type="checkbox"> Expression</label></div>
   <div id="depthPreviewRow" hidden style="display:flex;align-items:center;gap:10px;margin:8px 0;padding:8px;border:1px solid var(--border);border-radius:8px;background:#14171d">
     <canvas id="depthPrevCanvas" style="height:64px;border-radius:4px"></canvas>
     <div style="font-size:11.5px;color:var(--muted)"><strong style="color:var(--mint);display:block" id="depthPrevLabel">Neural Depth</strong><span id="depthPrevMeta"></span></div>
@@ -492,7 +508,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   <p id="result" role="status" style="margin:8px 0 10px">Add at least a Front photo to begin.</p>
   <label class="row" style="margin-bottom:8px">Depth refinement
     <select id="depthModel" class="value">
-      <option value="none">Pose + Silhouette (Instant Offline)</option>
+      <option value="none">Pose + silhouette</option>
       <option value="da3small">Depth Anything V3 Small ${document.getElementById('depthModelWeights') ? '(offline)' : '(29 MB)'}</option>
       <option value="depthpro2">Apple Depth Pro 2 Small (Latest Metric)</option>
       <option value="depthpro">Apple Depth Pro V1 (Metric)</option>
@@ -506,12 +522,18 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   </label>
   <label class="row" style="margin-bottom:8px">Project clothing from photos
     <select id="clothTransferMode" class="value">
+      <option value="auto">Estimate outfit + project</option>
       <option value="none">Keep current outfit</option>
-      <option value="street">T-Shirt + Jeans (Texture + Depth)</option>
-      <option value="active">Crop Top + Leggings (Texture + Depth)</option>
-      <option value="long">Long Sleeve + Jeans (Texture + Depth)</option>
-      <option value="swim">Swimwear (Texture + Depth)</option>
-      <option value="suit">Full Bodysuit (Texture + Depth)</option>
+      <option value="palette">Estimate colors & cut only</option>
+      <option value="custom">Project on current cut</option>
+      <option value="dress">V-Neck + Midi Skirt</option>
+      <option value="jacket">Jacket + Jeans</option>
+      <option value="short">T-Shirt + Shorts</option>
+      <option value="street">T-Shirt + Jeans</option>
+      <option value="active">Crop Top + Leggings</option>
+      <option value="long">Long Sleeve + Jeans</option>
+      <option value="swim">Swimwear</option>
+      <option value="suit">Full Bodysuit</option>
     </select>
   </label>
   <label class="row" style="margin-bottom:12px">Standing height
@@ -558,6 +580,33 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     dialog.classList.remove('wide')
   }
 
+  let face=null,frontFace=null,faceTicket=0,reading=false
+  const match=()=>$('#matchFace').checked && (face||frontFace)
+  function faceValues(){
+    const f=match()
+    return f?{...f.values,...($('#matchExpr').checked?f.expression:{})}:{}
+  }
+  $('#matchFace').onchange=updateFusion
+  $('#pickFace').onclick=()=>$('#portraitFile').click()
+  $('#clearFace').onclick=()=>{
+    faceTicket++;face=null;reading=false;$('#clearFace').hidden=true
+    $('#faceResult').textContent=frontFace?.label||'Optional · front view, neutral light'
+    updateFusion()
+  }
+  $('#portraitFile').onchange=async e=>{
+    const file=e.target.files[0]; if(!file)return
+    e.target.value=''
+    const ticket=++faceTicket
+    reading=true;face=null;$('#clearFace').hidden=false
+    $('#faceResult').textContent='Measuring face…';updateFusion()
+    let fit=null
+    try{fit=await portrait(file)}catch{}
+    if(closed||ticket!==faceTicket)return
+    face=fit;reading=false
+    $('#faceResult').textContent=fit?.label||(frontFace?'Portrait unclear · using front view':'No clear face · try a closer frontal portrait')
+    if(fit)$('#matchFace').checked=true
+    updateFusion()
+  }
   function updateFusion() {
     const results = Object.fromEntries(activeSlots().filter(k => slotResults[k]).map(k => [k,slotResults[k]]))
     fused = results.front && fuseViews(results, depthCue, current)
@@ -574,7 +623,15 @@ export function photoDialog(dialog, initial, apply, current, upload) {
         : 'Add at least a Front photo to begin.'
       btn.disabled = true
     }
-    if (activeSlots().some(k => busy.has(k)) || runDepthBtn.disabled) btn.disabled = true
+    btn.textContent='Apply to body'
+    if(!fused&&match()){
+      status.textContent='Portrait only · body, pose and outfit unchanged.'
+      btn.textContent='Apply face';btn.disabled=false
+    }else if(fused&&['auto','palette'].includes(clothTransferSel.value)){
+      const o=results.front.clothes
+      status.textContent=`${count} view(s) · Estimated ${o.clothTop} + ${o.clothBottom}. Override below if needed.`
+    }else if(!fused&&slotCanvases.front)status.textContent='Unclear body · include head, hands and feet.'
+    if (reading||activeSlots().some(k => busy.has(k)) || runDepthBtn.disabled) btn.disabled = true
     runDepthBtn.hidden = !fused || depthSel.value === 'none' || !slotCanvases.front
   }
 
@@ -585,6 +642,10 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     busy.add(slotId)
     btn.disabled = true
     runDepthBtn.hidden = true
+    if(slotId==='front'){
+      frontFace=null
+      if(!reading&&!face)$('#faceResult').textContent='Checking front view…'
+    }
     delete slotResults[slotId]
     delete slotCanvases[slotId]
     const badge = cardEl.querySelector('.mv-badge')
@@ -635,6 +696,13 @@ export function photoDialog(dialog, initial, apply, current, upload) {
         }
       }
 
+      if(slotId==='front'){
+        let found=null
+        try{found=await portrait(res?cleanCopy:file,res)}catch{}
+        if(closed||ticket!==slotRev[slotId])return
+        frontFace=found
+        if(!face&&!reading)$('#faceResult').textContent=found?.label||'Face unclear · add a closer portrait'
+      }
       busy.delete(slotId)
       if (res) {
         slotResults[slotId] = res
@@ -650,7 +718,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
       if (closed || ticket !== slotRev[slotId]) return
       busy.delete(slotId)
       updateFusion()
-      console.error(err)
+      if(slotId==='front'&&!face&&!reading)$('#faceResult').textContent='No front face available'
       badge.textContent = 'Error'
       badge.className = 'mv-badge warn'
       status.textContent = 'Could not read image or start pose engine.'
@@ -701,6 +769,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
 
   article.querySelectorAll('#mvModes button').forEach((b) => {
     b.onclick = () => {
+      if(busy.size)return
       clearDepth()
       sideCount = +b.dataset.count
       article.querySelectorAll('#mvModes button').forEach((x) => x.classList.toggle('selected', x === b))
@@ -756,11 +825,17 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   }
 
   btn.onclick = () => {
+    if(btn.disabled)return
+    if (!fused && match()) {dialog.close();apply(faceValues(),null,true);return}
     if (!fused || !input.value || !input.reportValidity()) return
     dialog.close()
     const keep = $('#basis').value === 'keep'
     const cMode = clothTransferSel.value
     const clothMap = {
+      auto:slotResults.front.clothes,palette:slotResults.front.clothes,
+      dress:{clothTop:'V-Neck',clothBottom:'Midi Skirt'},
+      jacket:{clothTop:'Jacket',clothBottom:'Jeans'},
+      short:{clothTop:'T-Shirt',clothBottom:'Shorts'},
       street: { clothTop: 'T-Shirt', clothBottom: 'Jeans' },
       active: { clothTop: 'Crop Top', clothBottom: 'Leggings' },
       long: { clothTop: 'Long Sleeve', clothBottom: 'Jeans' },
@@ -768,11 +843,11 @@ export function photoDialog(dialog, initial, apply, current, upload) {
       suit: { clothTop: 'Bodysuit', clothBottom: 'None' },
     }
     let clothTransfer = null
-    if (cMode !== 'none' && slotCanvases.front) {
+    if (!['none','palette'].includes(cMode) && slotCanvases.front) {
       const bounds = detectImageForegroundBounds(slotCanvases.front)
-      const atlasCanvas = buildClothTextureAtlas(slotCanvases.front, sideCount >= 4 ? slotCanvases.back : null, bounds, {
-        right: sideCount > 1 && slotCanvases.right,
-        left: sideCount >= 4 && slotCanvases.left,
+      const atlasCanvas = buildClothTextureAtlas(slotResults.front.cutout, sideCount >= 4 ? slotResults.back?.cutout : null, bounds, {
+        right: sideCount > 1 && slotResults.right && slotCanvases.right,
+        left: sideCount >= 4 && slotResults.left && slotCanvases.left,
         top: sideCount === 6 && slotCanvases.top,
         bottom: sideCount === 6 && slotCanvases.bottom,
       }, true)
@@ -790,12 +865,13 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     apply(
       {
         ...fused,
+        ...faceValues(),
         ...(clothMap[cMode] || {clothTop: current.clothTop, clothBottom: current.clothBottom}),
         sex: keep ? current.sex : fused.sex,
         frame: keep ? current.frame : fused.frame,
         height: limit(+input.value, 145, 210),
       },
-      clothTransfer,
+      clothTransfer, false, cMode==='palette',
     )
   }
 
