@@ -37,6 +37,20 @@ These are signed slider values from **-20 to 20**, not centimetres. Start with a
 
 `lipColor` takes a six-digit hex tint such as `"#984e41"` or `""` for automatic color. Check it under neutral lighting.
 
+### Image → editable game character: instructions for the AI
+
+Use `Examples/Trail-guide.json` as a complete neutral rig starting point. With references, separate **visible**, **estimated**, and **unknown** decisions in your working notes. Output only the settings object unless notes were requested. Never treat a coat silhouette as a measurement of the body inside it.
+
+| Evidence | Apply | Keep unchanged or verify |
+| --- | --- | --- |
+| Front only | Set `height` from supplied cm; match `shoulders`, `waist`, `hips` in that order. | Keep profile values from the master JSON; don't derive torso depth from width. |
+| Front + profile | Select **2 Sides** in Image to Human. Stand straight, move the near arm out of the torso outline. Compare the profile readout before applying. | `chestDepth` affects the rib cage, `abdomen` the midsection, `lowerAbdomen` the lower curve. Move one by 2–4 steps then inspect the side. Don't compensate for thick fabric by changing all three. |
+| Two profiles disagree | Check camera height, scale and arm occlusion. Retry with just the cleaner side in 2 Sides. | Disagreements over 4% of estimated stature skip that depth measurement. Top and neural cues can still shift the result. |
+| Portrait | Use flat diffuse light. The fitter trims extreme cheek/forehead samples but does not remove colored lighting. | Compare `customSkinHex` in Studio before changing `undertone`. Use `skinFlush` for localized warmth, not a global color fix. |
+| Loose jacket or denim | Start `clothFit` 40–55, `clothWeight` 65–80, `clothWrinkles` 25–40. | Check bent elbows and knees; reduce wrinkles when the photo already includes deep shadows. |
+
+**Recovery:** An unclear profile is ignored. Try a high-contrast uninterrupted torso outline with head and shoes in frame. If the front fails, replace it before applying; a valid portrait can still apply **only the face**. Use Undo after an unwanted fit. Keep **Anatomy basis → Keep current** for a chosen base. Export the fitted JSON, merge only the desired overrides into its `body` object and reload the full file, not the patch. For rigging switch to manual A-pose and `fit: null`. Reattach images after loading JSON.
+
 ### Reference-first workflow
 
 1. Load the character settings, then use **Image to Human → Add portrait**. A single front-facing adult portrait in diffuse light works without a full-body shot. Keep both eyes and jaw visible. Prefer a face wider than 170 pixels for iris sampling. If detection fails, try a closer, straighter crop rather than upscaling a distant face.
@@ -101,6 +115,8 @@ Produce a coordinated catalog turnaround of [garment name], [cut and sleeve shap
 | `scapula` | 0 to 100 | % | Shoulder blade definition |
 | `lumbar` | -20 to 20 | % | Forward shift of lower spine |
 | `waistHeight` | -20 to 20 | % | Move waist shaping down or up |
+| `costalArch` | -20 to 20 | slider | Lower rib contour; default 4 |
+| `abdominalTone` | -20 to 20 | slider | Paired abdominal definition; default 4. Negative softens relief. |
 | `lowerAbdomen` | -20 to 20 | % | Lower front contour independently of waist |
 | `iliacWidth` | -20 to 20 | % | Upper hip breadth |
 
@@ -179,6 +195,7 @@ Produce a coordinated catalog turnaround of [garment name], [cut and sleeve shap
   - `0` Porcelain Ivory, `1` Fair Rose, `2` Warm Peach, `3` Sunlit Sand, `4` Golden Olive, `5` Honey Tan, `6` Warm Caramel, `7` Rich Bronze, `8` Deep Chestnut, `9` Warm Espresso, `10` Deep Ebony
   - `11` Studio Clay, `12` Sculptor Gray, `13` Graphite, `14` Jade Clay, `15` Glacier Clay
   - 16 Rose beige, 17 Apricot, 18 Terracotta, 19 Mahogany, 20 Umber, 21 Cocoa, 22 Walnut, 23 Deep neutral
+- `skinScatter`: 0–100 (55 default). Viewport light diffusion approximation, not opacity. `skinFlush`: 0–100 (48 default), cheek and nose warmth; also affects GLB vertex colors.
 - `skinDetail`, `freckles`, `mottle` each accept 0 to 100. Freckles are easiest to see in a close-up with pore detail enabled.
 - `undertone` ranges from -50 (cool) to 50 (warm).
 - `customSkinHex`: `""` (empty to use `color` index) OR custom hex like `"#d49e78"`
@@ -198,6 +215,7 @@ Produce a coordinated catalog turnaround of [garment name], [cut and sleeve shap
 - `clothBottomColor`: Hex color (e.g. `"#2b4566"`)
 - `clothFabric`: `"Cotton"`, `"Spandex"`, `"Denim"`, `"Leather"`, `"Silk"`
 - `clothFit`: `0` to `100` (looseness / offset from skin)
+- `clothWeight`: 0–100; heavier fabric suppresses short folds. Folds respond to manual elbow and knee bends in the editor, not after export.
 - `clothWrinkles`: `0` to `100` (organic fabric folds)
 - `clothTrim` controls binding and stitching from 0 to 100.
 - `clothHem` changes bottom length from -20 to 20. Positive values lengthen the hem up to the ankle.

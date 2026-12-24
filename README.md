@@ -40,3 +40,13 @@ See source/LICENSES.txt, source/depth-assets/LICENSE-ORT.txt and source/depth-as
 ## Browser verification
 
 With Playwright for Python and Chromium installed, run `python3 verification.py --out verification` from this folder. The test starts a temporary local HTTP server, switches the browser context offline after initial load, loads the supplied presets, captures a six-angle synthetic turnaround and applies it with the local neural depth model. It checks the GLB textures and joint attributes and reloads the JSON export. This checks functionality. It does not measure the accuracy of fitting real photographs.
+
+## Body Studio • realism revision
+
+Drag `Examples/Trail-guide.json` into Body Studio. Compare **Shape → Torso contours**, **Surface → Cheek & nose warmth / Light diffusion** and the profile readout under **Image to Human**. See ADDING_BODY.md for a reference-first AI workflow. Original Image to 3D is unchanged.
+
+[Digital Humans (Epic Games)](https://dev.epicgames.com/documentation/en-us/unreal-engine/digital-humans?application_version=4.27) describes cleaned scans, separate albedo, roughness, scatter and normal maps, layered highlights and light transmission. Here the browser uses procedural regional masks, softens diffuse normal detail differently per color channel and broadens unresolved highlights. This is not measured skin, physically simulated diffusion or a claim about Rockstar's implementation.
+
+For natural skin in both GLBs, keep vertex colors and the embedded metallic-roughness texture. Body UV0 is a scalar lookup into a 256×2 roughness ramp, **not paintable UV islands**. Preserve it when retopologizing or bake to new UVs first. Clothing uses its own UVs. Recreate scatter and micro-normals in-engine. The dense authoring mesh needs LOD, collision, weight and deformation review before shipping. The example exports use synthetic references, not validated real-person scans.
+
+After npm ci in source, run `node fit_check.cjs` and `node morph_check.cjs` from the repository root. With the server on port 8080, `python3 reference_check.py` exercises bad-file recovery, front + profile and undo offline. `python3 verification.py --out verification` also checks the skin material and fitted garment exports.

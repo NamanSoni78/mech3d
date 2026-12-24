@@ -66,6 +66,7 @@ const surface = new T.ShaderMaterial({
     sss: { value: 0.45 },
     isSkin: { value: 1.0 },
     skinDetail: { value: 0.78 },
+    flush: { value: .48 },
     complexion: { value: new T.Vector3() },
     keyDir: { value: new T.Vector3(-0.48, 0.54, 0.84).normalize() },
     contrast: { value: 1.0 },
@@ -117,7 +118,7 @@ const surface = new T.ShaderMaterial({
   uniform float gloss;
   uniform float sss;
   uniform float isSkin;
-  uniform float skinDetail;
+  uniform float skinDetail,flush;
   uniform vec3 complexion;
   uniform vec3 keyDir;
   uniform float contrast;
@@ -180,6 +181,8 @@ const surface = new T.ShaderMaterial({
     float fw=length(fwidth(vRest));
 
     vec3 baseCol=tint*vTint;
+    vec3 macroN=N;
+    float thin=0.;
     float localGloss=gloss;
     float localAO=1.0;
     float specBreak=1.0;
@@ -190,9 +193,9 @@ const surface = new T.ShaderMaterial({
       float hemo=noise3(vRest*2.6+vec3(3.1,1.7,5.2))*0.60+noise3(vRest*6.4+vec3(0.8,4.1,2.3))*0.40;
       float mela=noise3(vRest*1.8+vec3(7.4,4.2,2.9))*0.65+noise3(vRest*4.5+vec3(2.1,1.9,6.7))*0.35;
       float vein=smoothstep(0.68,0.92,noise3(vRest*5.5+vec3(1.2,8.3,4.1)))*smoothstep(0.15,0.85,uFemWeight);
-      float mesoLod=smoothstep(0.11,0.018,fw)*skinDetail;
-      float poreLod=smoothstep(0.052,0.009,fw)*skinDetail;
-      float fineLod=smoothstep(0.022,0.0035,fw)*skinDetail;
+      float mesoLod=(1.-smoothstep(.024,.095,fw))*skinDetail;
+      float poreLod=(1.-smoothstep(.006,.028,fw))*skinDetail;
+      float fineLod=(1.-smoothstep(.003,.013,fw))*skinDetail;
 
       vec4 mGrain=noise3d(vRest*24.0);
       vec4 p1=noise3d(vRest*86.0);
@@ -232,11 +235,19 @@ const surface = new T.ShaderMaterial({
       // Canonical landmarks travel with the surface as the face moves.
       float dyEye=vFace.y;
       float fFace=smoothstep(-0.28,0.054,vFace.z)*smoothstep(-1.1,-0.87,dyEye);
+      float ear=bell(abs(vFace.x)-.71,.103)*bell(dyEye+.14,.21)*bell(vFace.z+.73,.32);
+      thin=ear;
+      // Patchy sebum broadens highlights independently of pigmentation.
+      localGloss=clamp(localGloss+.15*(skinPatch-.5)+.10*mesoLod*(mGrain.x-.5),.02,.87);
       if(fFace > 0.05 && abs(vFace.x) < 0.72 && dyEye < 0.92){
         float ax=abs(vFace.x);
         float cheekFlush=bell(dyEye+0.21,0.15)*bell(ax-0.34,0.16)*fFace*(0.45+0.55*uFemWeight);
         float noseFlush=bell(dyEye+0.31,0.085)*bell(ax,0.095)*fFace*0.65;
-        float fFlush=clamp(cheekFlush+noseFlush,0.,1.);
+        float fFlush=clamp(cheekFlush+noseFlush,0.,1.)*flush*2.1;
+        float orbit=bell(ax-.29,.15)*bell(dyEye+.115,.055)*fFace;
+        baseCol*=1.-vec3(.074,.088,.051)*orbit;
+        thin=clamp(ear+.75*noseFlush+.42*orbit+.46*bell(dyEye+.61,.081)*bell(ax,.21)*fFace,0.,1.);
+        microGrad*=1.+.37*noseFlush-.52*orbit;
         baseCol*=vec3(1.0+0.065*fFlush, 1.0-0.048*fFlush, 1.0-0.052*fFlush);
         float tZone=(bell(dyEye-0.25,0.15)*bell(ax,0.22) + bell(dyEye+0.20,0.18)*bell(ax,0.09))*fFace;
         localGloss=clamp(localGloss+tZone*0.18,0.05,0.88);
@@ -368,8 +379,11 @@ const surface = new T.ShaderMaterial({
     float NdotH=max(0.,dot(N,H));
     float VdotH=max(0.,dot(V,H));
 
-    vec3 wrapW=vec3(0.46, 0.21, 0.08)*sss;
-    vec3 keyDiff=clamp((vec3(NdotL)+wrapW)/(vec3(1.0)+wrapW),0.0,1.0);
+    // Approximate chromatic diffusion: red sees a smoother surface than blue.
+    // Keep the full micro-normal for reflection; no screen-space history.
+    vec3 scatterN=mix(vec3(NdotL),vec3(dot(macroN,L)),sss*vec3(.92,.64,.32));
+    vec3 wrapW=vec3(.41,.19,.09)*sss*(.80+.88*thin);
+    vec3 keyDiff=clamp((scatterN+wrapW)/(vec3(1.)+wrapW),0.,1.);
     float termGlow=smoothstep(-0.22,0.38,NdotL)*(1.0-smoothstep(0.12,0.78,NdotL))*sss;
 
     vec3 Lfill=normalize(vec3(0.78,0.22,0.52));
@@ -384,15 +398,17 @@ const surface = new T.ShaderMaterial({
 
     float F=0.026+(1.0-0.026)*pow(1.0-VdotH,5.0);
     float roughBroad=clamp(0.64-localGloss*0.20,0.34,0.76);
-    float roughSharp=clamp(0.34-localGloss*0.14,0.16,0.44);
+    float unresolved=smoothstep(.006,.037,fw)*skinDetail*isSkin;
+    float roughSharp=clamp(.362-localGloss*.176+.052*unresolved,.205,.46);
     float specKey=(ggxD(NdotH,roughBroad)*0.19 + ggxD(NdotH,roughSharp)*0.065)*F*max(0.,NdotL)*1.55*specBreak;
     vec3 Hfill=normalize(Lfill+V);
     float specFill=ggxD(max(0.,dot(N,Hfill)),roughBroad+0.12)*0.07*F*fill*specBreak;
 
-    float fuzz=pow(1.0-NdotV,3.6)*(0.30+0.70*keyDiff.r)*sss;
+    float fuzz=pow(max(0.,1.0-NdotV),3.6)*(0.30+0.70*keyDiff.r)*sss;
 
     vec3 diffuse=hemiAmb + vec3(0.93,0.89,0.84)*keyDiff*contrast + vec3(0.24,0.26,0.30)*fill*(1.10-0.12*contrast) + vec3(0.24,0.175,0.145)*underBounce*(0.55+0.45*sss);
-    vec3 sssCol=vec3(0.96,0.40,0.26)*termGlow*0.19;
+    float transmission=thin*sss*pow(1.-min(NdotV,1.),1.5)*(.75*kick+.54*kick2);
+    vec3 sssCol=vec3(.96,.40,.26)*termGlow*.19+vec3(.52,.115,.052)*transmission;
     vec3 specCol=vec3(1.0,0.975,0.95)*(specKey+specFill + (0.24*kick*kick + 0.16*kick2*kick2)*F*3.2) + mix(baseCol,vec3(1.0,0.95,0.89),0.58)*fuzz*0.28;
 
     float aoPow=mix(1.26,1.72,clamp(contrast-0.7,0.,1.));
@@ -599,7 +615,10 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null, kind
       float edge=clamp(fwidth(seams.x),.004,.042);
       float tape=1.-smoothstep(.086-edge,.086+edge,seams.x);
       float stitch=1.-smoothstep(.007,.007+edge,abs(seams.x-.117));
-      float thread=.6+.4*sin((seams.y+seams.z)*124.);
+      float phase=(seams.y+seams.z)*124.;
+      float thread=.63+.37*sin(phase)*(1.-smoothstep(.7,3.,fwidth(phase)));
+      float seamShade=exp(-pow(abs(seams.x-.102)/(.015+edge),2.));
+      weave*=1.-.13*seamShade*trimAmount;
       float mid=abs(seams.y);
       float zip=zipper*step(0.,seams.z)*(1.-smoothstep(.035,.05,mid));
       albedo*=weave*(1.-.40*tape*trimAmount-.48*zip);
@@ -626,7 +645,8 @@ function tint(p, shaderMeta = null) {
   surface.uniforms.lipTint.value.set(lip.r,lip.g,lip.b,p.lipColor?1:0)
   surface.uniforms.tint.value.set(color.r, color.g, color.b)
   surface.uniforms.gloss.value = (p.gloss ?? 22) / 100
-  surface.uniforms.sss.value = sssVal
+  surface.uniforms.sss.value = isSkin ? Math.min(.98,sssVal*(p.skinScatter??55)/42) : 0
+  surface.uniforms.flush.value = (p.skinFlush??48)/100
   surface.uniforms.isSkin.value = isSkin
   surface.uniforms.complexion.value.set((p.freckles ?? 18)/100, (p.undertone ?? 0)/100, (p.mottle ?? 38)/100)
   surface.uniforms.skinDetail.value = (p.skinDetail ?? 80) / 100
@@ -933,7 +953,7 @@ export function viewport(host) {
 
   // Color and light edits only change uniforms. Skip remeshing and
   // texture reuploads, including when dragging sliders over a photo fit.
-  const shaderOnly = new Set(['color','customSkinHex','skinDetail','freckles','undertone',
+  const shaderOnly = new Set(['color','customSkinHex','skinDetail','skinFlush','skinScatter','freckles','undertone',
     'mottle','gloss','lighting','hairColor','hairShine','eyeColor','tanEnabled',
     'tanStyle','tanIntensity','tanSoftness','tanWarmth','preset','expressionPreset','facePreset'])
   let previous = {}

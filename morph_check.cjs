@@ -21,7 +21,8 @@ async function main(){
    return [geo,...clothMeshes.map(c=>c.geo)].map(g=>g.attributes.position.array)
   }
   const [base,shirt]=build({})
-  for(const key of 'clavicle obliques ankleWidth kneeForm forearm wristWidth calfPeak quadSweep noseLength faceLength mouthWidth browHeight cheekVolume clothWeight'.split(' ')){
+  for(const sign of [-1,1])build({costalArch:20*sign,abdominalTone:20*sign,lowerAbdomen:20*sign,bustSize:sign>0?100:0,bustGravity:90,clothWrinkles:100,clothFabric:'Silk',lElbow:95,lKnee:70})
+  for(const key of 'clavicle obliques ankleWidth kneeForm forearm wristWidth calfPeak quadSweep noseLength faceLength mouthWidth browHeight cheekVolume costalArch abdominalTone lowerAbdomen clothWeight'.split(' ')){
    const [a,b]=build({[key]:key==='clothWeight'?100:-20})
    const delta=(key==='clothWeight'?b:a).reduce((s,v,i)=>Math.max(s,Math.abs(v-(key==='clothWeight'?shirt:base)[i])),0)
    assert(delta>1e-5,key);console.log(name,key,(1000*delta).toFixed(2),'mm')

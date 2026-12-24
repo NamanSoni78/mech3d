@@ -253,6 +253,29 @@ function analyzeFrontOrBack(data, canvas, isBack = false) {
 }
 
 // Analyze a Side Profile (Left or Right) to measure anterior-posterior thickness (chest, abdomen, glutes, thighs, posture)
+export function profileBand(mask,w,h,y,center,torso,scale,min,max){
+  const spans=[]
+  const rows=new Set(Array.from({length:7},(_,i)=>Math.floor((y+(i-3)*.013*torso)*h)))
+  for(const row of rows){
+    if(row<0||row>=h) continue
+    let best=0,score=-Infinity
+    for(let i=0;i<w;){
+      if(!(mask[row*w+i]>.45)){i++;continue}
+      const start=i
+      while(i<w&&mask[row*w+i]>.45)i++
+      if(start===0||i===w) continue
+      const span=(i-start)/w*scale, offset=Math.abs((start+i)/(2*w)-center)*scale
+      if(span<min||span>max||offset>.16)continue
+      if(span-offset>score){score=span-offset;best=span}
+    }
+    if(best)spans.push(best)
+  }
+  if(spans.length<Math.max(3,Math.ceil(rows.size*.57)))return null
+  spans.sort((a,b)=>a-b)
+  const median=spans[spans.length>>1]
+  return spans.filter(v=>Math.abs(v-median)<.021).length>=Math.ceil(.6*spans.length)?median:null
+}
+
 function analyzeSideProfile(data, canvas, sideId) {
   const { width: w, height: h } = canvas
   const lm = data?.landmarks?.[0]
@@ -288,7 +311,7 @@ function analyzeSideProfile(data, canvas, sideId) {
     drawOverlay(canvas, pts, good, '#f5c06b')
   } else {
     // Pure silhouette vertical anchors
-    let minY = h,
+    let minY = mh,
       maxY = 0
     for (let y = 0; y < mh; y++) {
       for (let x = 0; x < mw; x++) {
@@ -311,28 +334,20 @@ function analyzeSideProfile(data, canvas, sideId) {
   const torsoLen = Math.max(20, hipY - shY)
   const approxHeight = Math.max(torsoLen * 3.1, ankleY - shY + torsoLen * 0.68)
 
-  function depthAtY(yPx) {
-    const ry = clamp(Math.floor((yPx / h) * mh), 0, mh - 1)
-    let left = mw,
-      right = 0
-    for (let x = 0; x < mw; x++) {
-      if (A[ry * mw + x] > 0.45) {
-        if (x < left) left = x
-        if (x > right) right = x
-      }
-    }
-    if (right <= left) return 0
-    return ((right - left) / mw) * (w / approxHeight)
-  }
-
-  const chestD = clamp(depthAtY(shY + torsoLen * 0.28), 0.08, 0.22)
-  const waistD = clamp(depthAtY(shY + torsoLen * 0.62), 0.07, 0.21)
-  const pelvisD = clamp(depthAtY(shY + torsoLen * 0.94), 0.08, 0.24)
-  const thighD = clamp(depthAtY(hipY + (kneeY - hipY) * 0.38), 0.05, 0.18)
-  const calfD = clamp(depthAtY(kneeY + (ankleY - kneeY) * 0.35), 0.035, 0.12)
+  // Seven nearby slices; discard background islands, clipped runs, and
+  // implausible spans rather than treating a missing row as a thin body.
+  const depth = (y,min,max) => profileBand(A,mw,mh,y/h,(shX+(hipX-shX)*clamp((y-shY)/torsoLen,0,1))/w,
+    torsoLen/h,w/approxHeight,min,max)
+  const chestD=depth(shY+torsoLen*.28,.08,.22)
+  const waistD=depth(shY+torsoLen*.62,.07,.21)
+  const pelvisD=depth(shY+torsoLen*.94,.08,.24)
+  if([chestD,waistD,pelvisD].includes(null)) return null
+  const bellyD=depth(shY+torsoLen*.79,.07,.23)
+  const thighD=depth(hipY+(kneeY-hipY)*.38,.05,.18)
+  const calfD=depth(kneeY+(ankleY-kneeY)*.35,.035,.12)
   const leanDeg = clamp(((shX - hipX) / torsoLen) * 38 * (sideId === 'left' ? -1 : 1), -14, 18)
 
-  return { kind: sideId, chestD, waistD, pelvisD, thighD, calfD, leanDeg }
+  return { kind: sideId, bellyD, chestD, waistD, pelvisD, thighD, calfD, leanDeg }
 }
 
 // Analyze Top or Bottom/3/4 silhouette for transverse oval ratio (depth/width)
@@ -387,7 +402,7 @@ function analyzeNeuralDepth(depthObj, frontAnalysis, canvas) {
 }
 
 // Fuse 1, 2, 4, or 6 views + optional neural depth into Body Studio parameters
-function fuseViews(results, depthCue, current) {
+export function fuseViews(results, depthCue, current, keep=false) {
   const front = results.front
   const back = results.back
   const sides = [results.right, results.left].filter(Boolean)
@@ -412,34 +427,34 @@ function fuseViews(results, depthCue, current) {
   }
 
   const frame = limit(50 + 820 * (shoulder - 0.204) + 390 * (chest - hips + 0.012), 0, 100)
-  const estSex = frame >= 50 ? 'male' : 'female'
+  const estSex = keep ? current.sex : frame >= 50 ? 'male' : 'female'
   let mass = limit(48 + 490 * (waist - 0.158) + 225 * (hips - 0.198) + 160 * (chest - 0.184), 12, 93)
   let muscle = limit(54 + 285 * (chest - waist - 0.024), 25, 87)
 
-  let chestDepth = 0,
-    abdomen = 0,
-    pelvisDepth = 0,
-    glutes = 0,
-    thighs = 0,
-    calves = 0,
-    posture = 0
+  let {chestDepth=0, abdomen=0, lowerAbdomen=0, pelvisDepth=0, glutes=0, thighs=0, calves=0, posture=0}=current
 
   if (sides.length) {
-    const avg = (k) => sides.reduce((s, o) => s + o[k], 0) / sides.length
+    const avg = k => {
+      const a=sides.map(s=>s[k]).filter(Number.isFinite)
+      if(!a.length || (k!=='leanDeg' && Math.max(...a)-Math.min(...a)>.04))return null
+      return a.reduce((s,v)=>s+v,0)/a.length
+    }
     const cD = avg('chestD')
     const wD = avg('waistD')
     const pD = avg('pelvisD')
     const tD = avg('thighD')
     const caD = avg('calfD')
     const lean = avg('leanDeg')
-    chestDepth = limit((cD - 0.135) * 260, -16, 18)
-    abdomen = limit((wD - 0.122) * 290, -18, 22)
-    pelvisDepth = limit((pD - 0.142) * 240, -16, 18)
-    glutes = limit((pD - wD - 0.018) * 360, -15, 28)
-    thighs = limit((tD - 0.105) * 280, -15, 22)
-    calves = limit((caD - 0.068) * 340, -15, 22)
+    const bD=avg('bellyD')
+    if(cD!=null)chestDepth = limit((cD - 0.135) * 260, -16, 18)
+    if(wD!=null)abdomen = limit((wD - 0.122) * 290, -18, 22)
+    if(pD!=null)pelvisDepth = limit((pD - 0.142) * 240, -16, 18)
+    if(bD!=null && wD!=null && pD!=null)lowerAbdomen=limit((bD-.47*wD-.53*pD)*340,-14,14)
+    if(pD!=null && wD!=null)glutes = limit((pD - wD - 0.018) * 360, -15, 28)
+    if(tD!=null)thighs = limit((tD - 0.105) * 280, -15, 22)
+    if(caD!=null)calves = limit((caD - 0.068) * 340, -15, 22)
     posture = limit(lean * 0.8, -16, 16)
-    mass = limit(mass * 0.7 + (48 + (wD - 0.122) * 420) * 0.3, 12, 95)
+    if(wD!=null)mass = limit(mass * 0.7 + (48 + (wD - 0.122) * 420) * 0.3, 12, 95)
   }
 
   if (top) {
@@ -469,13 +484,13 @@ function fuseViews(results, depthCue, current) {
     hips: limit((hips - 0.195 - (mass - 50) * 0.00055) * 320, -12, 12),
     chestDepth: limit(chestDepth,-18,18),
     abdomen: limit(abdomen,-20,20),
-    pelvisDepth,
+    pelvisDepth, lowerAbdomen,
     glutes,
     thighs,
     calves,
     posture,
-    bustSize: estSex === 'female' ? limit(42 + chestDepth * 1.4, 15, 85) : current.bustSize ?? 0,
-    pecShelf: estSex === 'male' ? limit(38 + muscle * 0.3 + chestDepth, 10, 85) : current.pecShelf ?? 0,
+    bustSize: !sides.length && !depthCue ? current.bustSize : estSex === 'female' ? limit(42 + chestDepth * 1.4, 15, 85) : current.bustSize ?? 0,
+    pecShelf: !sides.length && !depthCue ? current.pecShelf : estSex === 'male' ? limit(38 + muscle * 0.3 + chestDepth, 10, 85) : current.pecShelf ?? 0,
   }
 }
 
@@ -607,9 +622,10 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     if(fit)$('#matchFace').checked=true
     updateFusion()
   }
+  $('#basis').onchange=updateFusion
   function updateFusion() {
     const results = Object.fromEntries(activeSlots().filter(k => slotResults[k]).map(k => [k,slotResults[k]]))
-    fused = results.front && fuseViews(results, depthCue, current)
+    fused = results.front && fuseViews(results, depthCue, current, $('#basis').value==='keep')
     const count = Object.keys(results).length
     if (fused) {
       const names = Object.keys(results)
@@ -631,6 +647,13 @@ export function photoDialog(dialog, initial, apply, current, upload) {
       const o=results.front.clothes
       status.textContent=`${count} view(s) · Estimated ${o.clothTop} + ${o.clothBottom}. Override below if needed.`
     }else if(!fused&&slotCanvases.front)status.textContent='Unclear body · include head, hands and feet.'
+    if(fused){
+      const profiles=[results.right,results.left].filter(Boolean)
+      const conflict=profiles.length===2&&['chestD','waistD','pelvisD'].some(k=>Math.abs(profiles[0][k]-profiles[1][k])>.04)
+      status.textContent+=conflict?' Profiles disagree · check depth manually.':profiles.length?
+        ` Profile · chest ${fused.chestDepth}, abdomen ${fused.abdomen}, lower ${fused.lowerAbdomen}.`:
+        depthCue?' Relative depth only.':' Add a side view for torso depth.'
+    }
     if (reading||activeSlots().some(k => busy.has(k)) || runDepthBtn.disabled) btn.disabled = true
     runDepthBtn.hidden = !fused || depthSel.value === 'none' || !slotCanvases.front
   }

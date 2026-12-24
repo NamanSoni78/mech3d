@@ -1,0 +1,14 @@
+{
+  "studio": "Mech3D Body 3",
+  "body": {
+    "sex": "female", "anatomyDetail": "mannequin", "preset": "Athletic",
+    "height": 171, "mass": 56, "muscle": 60, "chestDepth": 4,
+    "costalArch": 7, "abdominalTone": 9, "abdomen": 1, "lowerAbdomen": 4,
+    "facePreset": "Soft", "faceLength": 5, "jawWidth": 3, "cheekVolume": 4,
+    "color": 5, "skinDetail": 82, "mottle": 45, "skinFlush": 57, "skinScatter": 58,
+    "gloss": 22, "freckles": 38, "hairStyle": "Low Chignon", "hairColor": "#35211b",
+    "clothTop": "Long Sleeve", "clothBottom": "Jeans", "clothFabric": "Cotton",
+    "clothTopColor": "#476961", "clothBottomColor": "#383c46", "clothWeight": 57,
+    "clothTrim": 46, "clothFit": 28, "clothWrinkles": 32, "pose": "A-pose", "fit": null
+  }
+}

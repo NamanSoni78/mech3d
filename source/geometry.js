@@ -420,6 +420,15 @@ function blend(p) {
     nz += (p.lumbar ?? 0) * 0.008 * lumbar
     if (!isJoint) {
       nz += (p.lowerAbdomen ?? 0) * 0.008 * bell(t - 0.085, 0.104) * bell(ax, 0.75) * front * torso
+      // Lower ribs arc up towards the sternum. Paired rectus columns
+      // fade into the softer lower abdomen, not a row of separate bumps.
+      const arch = .535 - .114 * smoothstep(.12,1.24,ax)
+      const ribs = sculpt('costalArch') * torso * bell(t-arch,.079)
+      nz += .32 * ribs * bell(ax-.74,.38) * front
+      nx += .24 * ribs * side * smoothstep(.68,1.32,ax)
+      const tone = sculpt('abdominalTone') * front * torso * bell(t-.307,.166)
+      const column = bell(ax-.315,.205) - .28*bell(ax,.103) - .32*bell(ax-.69,.124)
+      nz += tone * .30 * column * (1-.23*bell(t-.277,.033))
       const crest = bell(t - 0.065, 0.10) * smoothstep(0.48, 1.3, ax)
       nx += side * (p.iliacWidth ?? 0) * 0.007 * crest * (torso + leg * 0.4)
       // Slope rotates the outer shoulder around the collar, without widening it.
@@ -530,14 +539,19 @@ function blend(p) {
         const cy = 0.735 + 0.045 * bustLiftP - 0.035 * drop
         const dx = (ax - cx) / (0.90 + 0.22 * size + 0.19 * bustLateralP)
         const dy = (t - cy) / (0.175 + 0.036 * size)
-        const r2 = dx * dx + dy * dy * (dy < 0 ? 1.28 : 0.85)
+        // Gravity loads the lower pole and lengthens the upper slope.
+        // Spread the root towards the side, blending across the rib cage.
+        const slope = smoothstep(-.48,.55,dy)
+        const r2 = dx*dx*(1-.18*smoothstep(.12,1,dx)) + dy*dy*(1.24-.47*slope)
         const weight = Math.pow(Math.max(0, 1 - 0.47 * r2), 3) *
           front * torso * femWeight * smoothstep(0, 0.36, ax)
         const upper = smoothstep(-0.2, 0.86, dy)
         const outer = smoothstep(-0.12, 0.94, dx)
         nz += weight * ((size - 0.33) * 0.72 + 0.24 * bustUpperP * upper +
           0.14 * bustLateralP * outer - 0.12 * drop * dy)
-        y += weight * (0.36 * bustLiftP - 0.27 * drop)
+        const root = front*torso*femWeight*bell(ax-.92,.52)*bell(t-.70,.133)*smoothstep(0,.48,ax)
+        nz += root * (.115*size - .055*drop*dy)
+        y += (.68*weight+.32*root) * (0.36 * bustLiftP - 0.27 * drop)
         nx += side * weight * (0.29 * bustSepP + 0.24 * bustLateralP * outer - 0.065)
       }
 

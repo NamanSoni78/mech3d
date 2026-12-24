@@ -8,19 +8,42 @@ import { CLOTH_FABRICS } from './cloth.js'
 
 // Bake broad albedo cues, not viewport illumination, into portable linear
 // vertex colors. Keep the garment atlas as the material's base color map.
-function bakeFace(g,attrs,p,base){
+// No unwrapped body atlas: interpolate roughness as a scalar UV into a
+// linear ramp. Standard glTF importers can use it without custom shaders.
+function roughnessRamp(){
+  const bytes=new Uint8Array(256*2*4)
+  for(let i=0;i<512;i++)bytes.set([255,i%256,0,255],4*i)
+  const tex=new T.DataTexture(bytes,256,2)
+  tex.minFilter=tex.magFilter=T.LinearFilter
+  tex.needsUpdate=true
+  return tex
+}
+function bakeFace(g,attrs,p,base,mat){
   const f=attrs.faceReference, tint=attrs.skinTint
   const lip=new T.Color(p.lipColor||base).convertLinearToSRGB()
   if(!p.lipColor)lip.multiply(new T.Color(.82,.44,.44))
   const brow=new T.Color(p.hairColor||'#36251b').convertLinearToSRGB().multiplyScalar(.56)
   const skin=new T.Color(base).convertLinearToSRGB(),c=new T.Color(),mouth=new T.Color(.17,.035,.04)
-  const colors=new Float32Array(f.count*3)
+  const colors=new Float32Array(f.count*3),uv=new Float32Array(f.count*2)
+  const natural=p.customSkinHex||p.color<11||p.color>=16
+  const warm=natural?(p.undertone??0)/100:0,flush=natural?(p.skinFlush??48)/48:0
+  const variation=natural?(p.mottle??38)/100:0
   const bell=(v,s)=>Math.exp(-.5*(v/s)**2),step=T.MathUtils.smoothstep
   for(let i=0;i<f.count;i++){
     const x=Math.abs(f.getX(i)),y=f.getY(i),z=f.getZ(i)
     c.fromBufferAttribute(tint,i).multiply(skin)
+    const patch=Math.sin(f.getX(i)*16+Math.sin(9*y))*Math.cos(y*19+z*11)
+    let rough=mat.roughness+.056*variation*patch
+    c.r*=1+.085*warm+.035*variation*patch
+    c.g*=1-.025*Math.abs(warm)+.047*variation*patch
+    c.b*=1-.15*warm+.054*variation*patch
     if(y>-1.13&&y<.5&&x<.71){
       const front=step(z,-.28,.054),u=T.MathUtils.clamp((x-.087)/.405,0,1)
+      const cheek=front*bell(x-.34,.16)*bell(y+.21,.15)
+      const nose=front*bell(x,.095)*bell(y+.31,.085)
+      const blush=flush*(cheek*.8+nose*.65)
+      c.r*=1+.065*blush;c.g*=1-.048*blush;c.b*=1-.052*blush
+      rough-=front*(.105*bell(x,.20)*bell(y-.24,.16)+.14*bell(x,.115)*bell(y+.22,.18)+.135*bell(y+.616,.06)*bell(x,.19))
       const arch=.15+.044*Math.sin(u*3.08)-.019*u*u
       c.lerp(brow,front*.85*bell(y-arch,.031)*step(u,0,.09)*(1-step(u,.72,1)))
       const lid=Math.hypot((x-.284)/.148,(y+.006)/.053)
@@ -28,9 +51,16 @@ function bakeFace(g,attrs,p,base){
       c.lerp(lip,.86*front*bell(y+.616,.067)*(1-step(x,.115,.225)))
       c.lerp(mouth,step(f.getW(i),.14,.89))
     }
+    uv[i*2]=T.MathUtils.clamp(rough,.24,.96);uv[i*2+1]=.5
     c.setRGB(Math.min(1,c.r),Math.min(1,c.g),Math.min(1,c.b)).convertSRGBToLinear().toArray(colors,i*3)
   }
   g.setAttribute('color',new T.BufferAttribute(colors,3))
+  if(natural){
+    g.setAttribute('uv',new T.BufferAttribute(uv,2))
+    mat.roughness=1
+    mat.roughnessMap=mat.metalnessMap=roughnessRamp()
+    mat.name='Skin • regional roughness'
+  }
 }
 function bakeTrim(g,detail,p,kind){
   const colors=new Float32Array(detail.count*3),trim=(p.clothTrim??45)/100
@@ -53,7 +83,7 @@ export async function save(format, group, p, rigged = false) {
       : (colors[p.color] ?? colors[2])
   const skinMat = new T.MeshStandardMaterial({
     color: skinHex,
-    roughness: 0.94 - (p.gloss ?? 16) * 0.0055,
+    roughness: p.customSkinHex||p.color<11||p.color>=16 ? .61-(p.gloss??16)*.00235 : .86,
     metalness: 0,
   })
   const hairMat = new T.MeshStandardMaterial({
@@ -79,8 +109,8 @@ export async function save(format, group, p, rigged = false) {
     geometry.deleteAttribute('strandFlow')
     let mat = skinMat
     if(kind==='skin'&&obj.name==='Body'&&format==='GLB'){
-      bakeFace(geometry,obj.geometry.attributes,p,skinHex)
       mat=skinMat.clone();mat.color.set(0xffffff);mat.vertexColors=true;createdMats.push(mat)
+      bakeFace(geometry,obj.geometry.attributes,p,skinHex,mat)
     }
     else if (kind === 'hair') mat = hairMat
     else if (kind === 'teeth') {
@@ -137,6 +167,7 @@ export async function save(format, group, p, rigged = false) {
       data = await new GLTFExporter().parseAsync(model, { binary: true })
     } finally {
       skeleton?.dispose()
+      createdMats.forEach(m=>m.roughnessMap?.dispose())
     }
   }
   if (format === 'OBJ') data = new OBJExporter().parse(model)

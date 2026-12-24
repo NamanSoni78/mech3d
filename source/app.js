@@ -648,7 +648,7 @@ const defaults = {
   eyeColor: '#7a5c38',
   color: 2, // Warm Peach realistic skin
   customSkinHex: '',
-  skinDetail: 78,
+  skinDetail: 78, skinScatter: 55, skinFlush: 48, costalArch: 4, abdominalTone: 4,
   freckles: 18, undertone: 0, mottle: 38,
   waistHeight: 0, lumbar: 0, shoulderSlope: 0, lowerAbdomen: 0, iliacWidth: 0, scapula: 35,
   gloss: 18,
@@ -884,6 +884,8 @@ function panel() {
     slider('scapula', 'Shoulder blade definition')
     slider('lumbar', 'Lumbar curve', -20, 20)
     slider('waistHeight', 'Waist height', -20, 20)
+    slider('costalArch', 'Lower rib contour', -20, 20)
+    slider('abdominalTone', 'Abdominal definition', -20, 20)
     slider('lowerAbdomen', 'Lower abdomen', -20, 20)
     slider('iliacWidth', 'Upper hip width', -20, 20)
     slider('clavicle','Collarbone relief',-20,20)
@@ -1186,6 +1188,8 @@ function panel() {
     slider('freckles', 'Freckles')
     slider('undertone', 'Undertone · cool to warm', -50, 50)
     slider('mottle', 'Skin color variation')
+    slider('skinFlush', 'Cheek & nose warmth')
+    slider('skinScatter', 'Light diffusion')
     slider('gloss', 'Skin specular highlight')
     add(
       '<div class="choices" id="lightMode">' +
@@ -1412,6 +1416,8 @@ function loadBodyJson(data) {
     if (k === 'height' && (incoming < 145 || incoming > 210)) continue
     if (['lipColor','hairColor','eyeColor','customSkinHex','clothTopColor','clothBottomColor'].includes(k) &&
         incoming && !/^#[0-9a-f]{6}$/i.test(incoming)) continue
+    if (['skinFlush','skinScatter'].includes(k) && (incoming<0 || incoming>100)) continue
+    if (['costalArch','abdominalTone'].includes(k) && Math.abs(incoming)>20) continue
     v[k] = incoming
   }
   if (!CLOTH_TOPS.includes(v.clothTop) || !CLOTH_BOTTOMS.includes(v.clothBottom)) throw Error('Unknown garment')

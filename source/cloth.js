@@ -571,8 +571,18 @@ function garment(ctx, kind, isTop, image) {
     const fall=isTop?smoothstep(.76,.16,waist)*(1-arm[i]):bell(y-end,.78)
     const sweep=Math.sin(8*x+1.3*z+.48*y+Math.sin(y*1.7+x))
     const crease=Math.sin(phase)+.27*Math.sin(phase*2+.9)
-    const ripple=folds*(fitted?.36:1)*(.73+.56*fit)*smoothstep(.01,.22,dist)*(
-      (.012+.061*gather)*crease+fall*(.048+.038*fit)*sweep+
+    // Bias folds run from a loaded side seam towards the free fabric.
+    // On the inside of a flexed joint the cloth buckles in shorter waves.
+    const left=x>0
+    const bend=clamp((isTop?(left?p.lElbow:p.rElbow):(left?p.lKnee:p.rKnee))??0,0,120)/120
+    const hinge=isTop?arm[i]*bell(y-elbow.y,.49):leg[i]*bell(y-J['l-knee'].y,.56)
+    const buckle=hinge*bend*(.4+.6*smoothstep(-.36,.32,isTop?z:-z))*Math.sin(phase*1.34+side)
+    const diagonal=isTop?waist-.39-.19*(side-.68):waist+.22+.12*(side-.84)
+    const tension=bell(diagonal,.154)*bell(side-.81,.52)*(isTop?1-arm[i]:1)*
+      Math.sin(diagonal*(47-18*stiffness)+1.4*z+.48*x)
+    const ripple=folds*(1-.48*stiffness)*(fitted?.36:1)*(.73+.56*fit)*smoothstep(.01,.22,dist)*(
+      (.046*tension+.081*buckle)*(1.28-.72*stiffness)+
+      (.009+.046*gather)*crease+fall*(.048+.038*fit)*sweep+
       .028*bell(side-1,.48)*Math.sin(5*y+4*side+z))
     // Tops sit outside the waistband. Reduce offset on opposing inner-leg
     // surfaces to prevent inverted faces on a close stance.
@@ -581,7 +591,8 @@ function garment(ctx, kind, isTop, image) {
     const slack = drape ? (1-arm[i])*bell(waist-.31,.23)*(.045+.19*fit)*smoothstep(.6,1.45,side) : 0
     const ease = !isTop && leg[i] > .25 ? .52 + .48*smoothstep(0,.43,Math.abs(x)) : 1
     const tuck = tucked ? smoothstep(.23,.31,(y-py)/len) : 1
-    const offset = Math.max(.024, (thickness + slack + layer + ripple + .024 * bell(dist,.06))*tuck) * unit * ease
+    const binding=(.023+.033*stiffness)*bell(dist,.053)-.009*bell(dist-.114,.036)
+    const offset = Math.max(.024, (thickness + slack + layer + ripple + binding)*tuck) * unit * ease
     const index = verts.length/3
     for (let k=0;k<3;k++) {
       contact.push(mix(normal,k))

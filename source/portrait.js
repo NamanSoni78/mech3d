@@ -40,7 +40,9 @@ export async function portrait(file,pose) {
   const width=d(234,454), eye=d(33,263),ratio=(i,j)=>d(i,j)/width
   if(width/scale<42||Math.abs(d(1,234)-d(1,454))>.24*width||eye<.46*width) return null
   const avg=(ids,r)=>ids.map(i=>sample(c,...pt[i],width*r)).reduce((s,v)=>s.map((x,k)=>x+v[k]/ids.length),[0,0,0])
-  const skin=avg([50,280,101,330,151],.032)
+  // Trim highlights, localized shadows and small occlusions in the portrait.
+  const patches=[50,280,101,330,151,117,346].map(i=>sample(c,...pt[i],width*.027))
+  const skin=[0,1,2].map(k=>patches.map(rgb=>rgb[k]).sort((a,b)=>a-b).slice(2,5).reduce((a,b)=>a+b)/3)
   const values={facePreset:'Photo',jawWidth:round((ratio(172,397)-.76)*175),
     cheekbones:round((.74-ratio(136,365))*120),chinShape:round((ratio(17,152)-.21)*195),
     noseSize:round((ratio(98,327)-.25)*300),noseLength:round((d(168,2)/eye-.48)*140,-20,20),
