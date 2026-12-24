@@ -64,18 +64,20 @@ function addSculptedCap(verts, occs, uvs, indices, center, rx, ry, rz, opts = {}
       const isSide = 1 - Math.abs(cosP)
       // Wrap smoothly down temples (front-side), curve gently over ear notch, and sweep all the way to nape in back!
       const earNotch = bell(cosP + 0.08, 0.24) * 0.065
-      const maxTheta = Math.PI * (0.36 + frontLine * (1 - isBack) * 0.14 + isBack * Math.max(backDrop, 0.44) + isSide * 0.20 - earNotch)
+      const frontArch = bell(sinP, 0.42) * smoothstep(0.25, 0.92, cosP) * 0.055
+      const maxTheta = Math.PI * (0.36 + frontLine * (1 - isBack) * 0.14 + isBack * Math.max(backDrop, 0.44) + isSide * 0.20 - earNotch - frontArch)
       const th = v * maxTheta
       const sinT = Math.sin(th)
       const cosT = Math.cos(th)
 
-      // Natural parting valley along crown (sinP ~ partOffset)
+      // Natural parting valley along crown + clean forehead clearance (zero jagged brow clipping!)
       const partGroove = bell(sinP - partOffset, 0.14) * smoothstep(0.0, 0.65, cosP + 0.5) * smoothstep(0.65, 0.05, v)
-      const lift = 1 + (puff - 1) * Math.sin(v * Math.PI * 0.88) - partGroove * 0.055
-      const ridge = 1 + waveAmp * Math.sin(phi * waveFreq + v * 3.5) * sinT * smoothstep(0.05, 0.35, v)
+      const frontClear = smoothstep(0.20, 0.90, cosP) * smoothstep(0.30, 1.0, v) * 0.045
+      const lift = 1 + (puff - 1) * Math.sin(v * Math.PI * 0.88) - partGroove * 0.055 + frontClear
+      const ridge = 1 + waveAmp * Math.sin(phi * waveFreq + v * 3.5) * sinT * smoothstep(0.05, 0.35, v) * (1 - smoothstep(0.35, 0.90, cosP) * 0.72)
 
       const x = center.x + sinT * sinP * rx * lift * ridge
-      const y = center.y + cosT * ry * lift * ridge + topLift * (1 - v) * (1 - partGroove)
+      const y = center.y + cosT * ry * lift * ridge + topLift * (1 - v) * (1 - partGroove) + frontClear * 0.25
       const z = center.z + sinT * cosP * rz * lift * ridge
       verts.push(x, y, z)
       const partAO = 1 - 0.28 * partGroove
@@ -105,7 +107,7 @@ function addHairCurtain(verts, occs, uvs, indices, center, rx, ry, rz, opts = {}
     waveCycles = 2.4,
     bobCurl = 0.0,
     partAngle = 0.0, // 0 = center part, +0.35 = side part
-    faceOpen = 0.59, // radians on each side of center front left open for face
+    faceOpen = 0.64, // radians on each side of center front left open for face
     rings = 26,
     segs = 56,
     thickness = 0.085,
@@ -119,7 +121,8 @@ function addHairCurtain(verts, occs, uvs, indices, center, rx, ry, rz, opts = {}
       const v = r / rings // 0 = crown hairline, 1 = bottom tips
       for (let s = 0; s <= segs; s++) {
         const u = s / segs // 0 = right face edge, 0.5 = back center, 1 = left face edge
-        const phi = faceOpen + partAngle * 0.25 + u * (Math.PI * 2 - faceOpen * 2)
+        const dynFaceOpen = faceOpen + 0.24 * Math.sin(v * Math.PI * 0.80) * smoothstep(0.0, 0.16, v)
+        const phi = dynFaceOpen + partAngle * 0.25 + u * (Math.PI * 2 - dynFaceOpen * 2)
         const sinP = Math.sin(phi)
         const cosP = Math.cos(phi)
 
@@ -396,7 +399,7 @@ export function buildHairMesh(restPos, n, J, p, headMat, scale, floor, correctio
     // 1. Continuous sculpted crown cap with realistic parting groove
     addSculptedCap(verts, occs, uvs, indices, skullCenter, rx * 1.035, ry * 1.045, rz * 1.035, {
       backDrop: 0.44,
-      frontLine: 0.10,
+      frontLine: -0.06,
       puff: 1.06 * Math.min(1.16, vol),
       partOffset: isSide ? 0.34 : 0.0,
       waveAmp: isStraight ? 0.010 : 0.022,

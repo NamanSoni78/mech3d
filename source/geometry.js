@@ -304,45 +304,78 @@ function blend(p) {
           0.01 * (chestEff * chestBand + (p.waist ?? 0) * waistBand + (p.hips ?? 0) * hipBand) +
           shEff * bell(t - 0.98, 0.14) * torso) +
       side * (arm * shEff * shoulderX + leg * hipX * (p.hips ?? 0) * 0.01)
+    const waistZScale = femWeight > 0.3 && (p.waist ?? 0) < 0 ? 0.0045 : 0.0085
     let nz =
-      z * (1 + 0.009 * (chestEff * chestBand + (p.waist ?? 0) * waistBand + (p.hips ?? 0) * hipBand))
+      z * (1 + 0.0085 * (chestEff * chestBand + (p.hips ?? 0) * hipBand) + waistZScale * (p.waist ?? 0) * waistBand)
 
     // Female anatomical ribcage taper, graceful back contour & hourglass iliac/trochanteric hip sweep
     if (!isJoint && ribTaperP !== 0) {
       const ribBand = bell(t - 0.46, 0.16) * torso
-      nx *= 1 - ribTaperP * 0.115 * ribBand
-      nz = pelvisZ + (nz - pelvisZ) * (1 - ribTaperP * 0.042 * ribBand)
+      nx *= 1 - ribTaperP * 0.105 * ribBand
+      nz = pelvisZ + (nz - pelvisZ) * (1 - ribTaperP * 0.020 * ribBand)
     }
     if (!isJoint && femWeight > 0.25) {
-      // Realistic biological feminine skeletal & soft-tissue silhouette
-      const shSoft = bell(t - 0.96, 0.15) * smoothstep(0.60, 1.65, ax) * (torso + arm * 0.68)
-      nx -= side * femWeight * 0.056 * shSoft
-      const trapSoft = bell(t - 1.05, 0.10) * bell(ax - 0.62, 0.48) * (torso + head * 0.16)
-      y -= femWeight * 0.038 * trapSoft
-      const neckSlim = bell((y - neckY) / len, 0.10) * (1 - arm - leg)
-      nx *= 1 - femWeight * 0.042 * neckSlim
-      const waistPinch = bell(t - 0.36, 0.15) * torso
-      nx *= 1 - femWeight * 0.034 * waistPinch
-      nz = pelvisZ + (nz - pelvisZ) * (1 - femWeight * 0.024 * waistPinch)
-      const femHipSweep = bell(t + 0.06, 0.19) * smoothstep(0.42, 1.35, ax) * (torso + leg * 0.78)
-      nx += side * femWeight * 0.046 * femHipSweep
-      const upperThighRound = bell(t + 0.24, 0.17) * smoothstep(0.28, 1.15, ax) * leg
-      nx += side * femWeight * 0.024 * upperThighRound
-      nz += femWeight * 0.024 * upperThighRound * (front * 0.45 + back * 0.85)
-      const upperBackTaper = bell(t - 0.68, 0.18) * smoothstep(0.60, 1.45, ax) * back * torso
-      nx -= side * femWeight * 0.048 * upperBackTaper
-      const lumbarArch = bell(t - 0.22, 0.14) * bell(ax, 1.15) * back * torso
-      nz += femWeight * 0.115 * lumbarArch
-      const femGlute = bell(t + 0.06, 0.15) * bell(ax - 0.50, 0.56) * back * (torso + leg * 0.55)
-      nz -= femWeight * 0.088 * femGlute
-      y += femWeight * 0.024 * femGlute * smoothstep(pelvis - 0.9, pelvis + 0.1, y)
+      // AAA Studio Female Skeletal & Soft-Tissue Silhouette (Balanced Supermodel / MetaHuman Proportions)
+      // 1. Balanced, poised feminine shoulders (NOT over-narrowed — harmonizes 1:1 with hips!)
+      const shSoft = bell(t - 0.96, 0.15) * smoothstep(0.62, 1.68, ax) * (torso + arm * 0.65)
+      nx -= side * femWeight * 0.030 * shSoft
+      const trapSoft = bell(t - 1.04, 0.11) * bell(ax - 0.66, 0.52) * (torso + arm * 0.30 + head * 0.12)
+      y -= femWeight * 0.036 * trapSoft
+      // Slender, graceful neck
+      const neckSlim = bell((y - neckY) / len, 0.11) * (1 - arm - leg)
+      nx *= 1 - femWeight * 0.055 * neckSlim
+      nz = pelvisZ + (nz - pelvisZ) * (1 - femWeight * 0.040 * neckSlim)
+      // High, sleek feminine waist (lateral X taper + subtle convex lower-belly curve!)
+      const waistPinch = bell(t - 0.38, 0.15) * torso
+      nx *= 1 - femWeight * 0.042 * waistPinch
+      // Soft natural feminine lower-abdominal contour (t ~ 0.06..0.22, below navel)
+      const lowerBellySoft = bell(t - 0.12, 0.10) * bell(ax, 0.68) * front * torso
+      nz += femWeight * 0.042 * lowerBellySoft
+      // High, rounded iliac hip sweep flowing smoothly into trochanter & long tapered thigh (zero pear bulge!)
+      const highHip = bell(t + 0.02, 0.18) * smoothstep(0.45, 1.38, ax) * (torso + leg * 0.65)
+      nx += side * femWeight * 0.034 * highHip
+      // Sculpted female legs: graceful anterior quad, anatomical knee/patella & popliteal hollow, gastrocnemius calf, slender ankle
+      if (leg > 0.2) {
+        const thighT = (lUpperLegY - y) / Math.max(0.5, lUpperLegY - lKneeY)
+        const quadSweep = bell(thighT - 0.42, 0.25) * leg * front
+        const hamSweep = bell(thighT - 0.30, 0.26) * leg * back
+        // Subtle patella (kneecap) forward definition + popliteal hollow behind knee
+        const kneePatella = bell(thighT - 0.98, 0.09) * leg * front
+        const kneeBack = bell(thighT - 0.98, 0.10) * leg * back
+        nz += femWeight * (0.046 * quadSweep - 0.034 * hamSweep + 0.032 * kneePatella + 0.036 * kneeBack)
+        // Gently streamline overly-wide MakeHuman upper-outer thigh saddlebag
+        const saddleTrim = bell(thighT - 0.14, 0.16) * smoothstep(0.95, 1.55, ax) * leg
+        nx -= side * femWeight * 0.035 * saddleTrim
+        const shinT = (lKneeY - y) / Math.max(0.5, lKneeY - lAnkleY)
+        const calfCurve = bell(shinT - 0.27, 0.19) * leg * back
+        const ankleSlim = smoothstep(0.56, 0.96, shinT) * leg
+        nz -= femWeight * 0.072 * calfCurve
+        const legCx = side * (pos[(n + 15) * 3] + (pos[(n + 16) * 3] - pos[(n + 15) * 3]) * clamp(shinT, 0, 1))
+        nx -= (nx - legCx) * femWeight * 0.082 * ankleSlim
+      }
+      // Delicate feminine forearm & wrist taper
+      if (arm > 0.35) {
+        const armSpan = Math.hypot(lElbowX - shoulderX, lElbowY - shoulder)
+        const armT = clamp(Math.hypot(ax - shoulderX, y - shoulder) / Math.max(0.5, armSpan), 0, 2.0)
+        const wristSlim = smoothstep(1.12, 1.85, armT) * arm
+        const acx = side * (shoulderX + (lElbowX - shoulderX) * clamp(armT, 0, 1))
+        nx -= (nx - acx) * femWeight * 0.085 * wristSlim
+      }
+      // Graceful upper-back taper, natural lumbar lordosis & heart-shaped rounded glutes
+      const upperBackTaper = bell(t - 0.68, 0.18) * smoothstep(0.62, 1.48, ax) * back * torso
+      nx -= side * femWeight * 0.038 * upperBackTaper
+      const lumbarArch = bell(t - 0.24, 0.17) * bell(ax, 1.25) * back * torso
+      nz += femWeight * 0.052 * lumbarArch
+      // Heart-shaped female glutes: upper-outer gluteus medius shelf + full lower-central gluteus maximus
+      const femGluteUpper = bell(t + 0.02, 0.14) * bell(ax - 0.62, 0.56) * back * torso
+      const femGluteMain = bell(t + 0.11, 0.19) * bell(ax - 0.50, 0.58) * back * (torso + leg * 0.78)
+      nz -= femWeight * (0.028 * femGluteUpper + 0.052 * femGluteMain)
     }
     if (!isJoint && hipCurveP !== 0) {
-      // Smoothly fills hip-dip and rounds lateral pelvis & upper outer thigh
-      const hipSweep = bell(t + 0.08, 0.17) * smoothstep(0.42, 1.35, ax) * (torso + leg * 0.78)
-      nx += side * hipCurveP * 0.38 * hipSweep
-      // Rounded lower-back transition into iliac & upper glute fullness
-      nz -= hipCurveP * 0.14 * bell(t + 0.05, 0.15) * back * torso
+      // Smooth high-hip to trochanter hourglass sweep (no abrupt saddlebag!)
+      const hipSweep = bell(t + 0.05, 0.20) * smoothstep(0.45, 1.38, ax) * (torso + leg * 0.72)
+      nx += side * hipCurveP * 0.20 * hipSweep
+      nz -= hipCurveP * 0.055 * bell(t + 0.08, 0.19) * back * (torso + leg * 0.55)
     }
 
     // Front/back depth proportions
@@ -350,11 +383,11 @@ function blend(p) {
     nz += abdomenP * 0.011 * bell(t - 0.24, 0.16) * bell(ax, 1.05) * front * torso
     nz += pelvisDepthP * 0.008 * hipBand * (front * 0.65 + back * 1.0)
 
-    // Posture S-curve (lumbar lordosis + thoracic poise)
-    const naturalLordosis = postureP + femWeight * 4.5
+    // Posture S-curve (graceful natural lumbar lordosis + thoracic poise)
+    const naturalLordosis = postureP + femWeight * 1.5
     if (naturalLordosis !== 0) {
       const curve =
-        naturalLordosis * 0.009 * (bell(t - 0.22, 0.18) - 0.78 * bell(t - 0.72, 0.22)) * (torso + arm * 0.5)
+        naturalLordosis * 0.0075 * (bell(t - 0.22, 0.20) - 0.65 * bell(t - 0.72, 0.24)) * (torso + arm * 0.5)
       nz += curve
     }
 
@@ -403,14 +436,16 @@ function blend(p) {
         nz += (z - shoulderZ) * radial * 2.2
       }
 
-      // Gluteus maximus volume, upper-shelf lift & roundness
+      // Gluteus maximus broad rounded volume, upper glute medius shelf & smooth hamstring blend
       if (glutesP !== 0 || gluteLiftP !== 0) {
         const gluteMask =
-          bell(t + 0.05, 0.16) * bell(ax - 0.54, 0.58) * back * (torso + leg * 0.55)
-        const upperGlute = bell(t - 0.04, 0.10) * bell(ax - 0.50, 0.52) * back * torso
-        nz -= glutesP * 0.0125 * gluteMask + gluteLiftP * 0.008 * upperGlute
-        y += (glutesP * 0.0025 + gluteLiftP * 0.0085) * gluteMask * smoothstep(pelvis - 1.0, pelvis + 0.1, y)
-        nx += side * (glutesP * 0.0042 + gluteLiftP * 0.002) * gluteMask
+          bell(t + 0.09, 0.21) * bell(ax - 0.56, 0.64) * back * (torso + leg * 0.78)
+        const lowerRound =
+          bell(t + 0.16, 0.14) * bell(ax - 0.54, 0.58) * back * (torso + leg * 0.85)
+        const upperGlute = bell(t - 0.01, 0.13) * bell(ax - 0.52, 0.56) * back * torso
+        nz -= glutesP * (0.0064 * gluteMask + 0.0022 * lowerRound) + gluteLiftP * 0.0042 * upperGlute
+        y += (glutesP * 0.0018 + gluteLiftP * 0.0055) * gluteMask * smoothstep(pelvis - 1.2, pelvis + 0.1, y)
+        nx += side * (glutesP * 0.0032 + gluteLiftP * 0.0015) * gluteMask
       }
 
       // Thighs (quadriceps, hamstrings & feminine inner/outer contour)
@@ -455,47 +490,55 @@ function blend(p) {
         front > 0.05 &&
         torso > 0.2
       ) {
-        const cx = 0.96 + bustSepP * 0.18 + Math.max(0, bustSizeP - 0.45) * 0.04
-        const cy = 0.752 + bustLiftP * 0.048 - Math.max(0, bustSizeP - 0.28) * 0.042 * bustGravityP
-        const radX = 0.74 + Math.max(0, bustSizeP) * 0.24 + Math.max(0, bustLateralP) * 0.12
-        const radY = 0.162 + Math.max(0, bustSizeP) * 0.056
+        // AAA Anatomical Gravity-Draped Female Bust:
+        // Pulls MakeHuman's wide-splayed base breasts gently inward onto the anterior thorax with a true curved U-arc IMF!
+        const cx = 0.87 + bustSepP * 0.16 + Math.max(0, bustSizeP - 0.45) * 0.03
+        const cy = 0.752 + bustLiftP * 0.040 - Math.max(0, bustSizeP - 0.28) * 0.034 * bustGravityP
+        const radX = 0.72 + Math.max(0, bustSizeP) * 0.20 + Math.max(0, bustLateralP) * 0.10
+        const radY = 0.118 + Math.max(0, bustSizeP) * 0.028
         const dxB = (ax - cx) / radX
         const dyB = (t - cy) / radY
-        const asymY = dyB < 0 ? dyB * 0.88 : dyB * 1.05
+        const asymY = dyB < 0 ? dyB * 0.94 : dyB * 0.88
         const r2 = dxB * dxB + asymY * asymY
-        if (r2 < 5.5) {
-          const sternumClear = smoothstep(0.02, 0.15, ax)
-          const domeCore = r2 < 2.25 ? Math.pow(Math.max(0, 1 - r2 / 2.25), 0.76) : 0
-          const softSkirt = Math.exp(-0.46 * r2)
-          const dome = (0.76 * domeCore + 0.24 * softSkirt) * torso * front * sternumClear
-          const lowerFull = smoothstep(0.32, -0.72, dyB)
-          const upperFull = smoothstep(-0.12, 0.85, dyB)
+        if (r2 < 3.6) {
+          const sternumClear = smoothstep(0.025, 0.155, ax)
+          // True anatomical U-arc inframammary fold (curves naturally UP medially toward sternum & laterally toward axilla!)
+          const imfCurve = 0.028 * Math.exp(-Math.pow(ax / 0.35, 2)) + 0.024 * smoothstep(cx, cx + 0.65, ax)
+          const imfLow = cy - radY * 1.15 + imfCurve
+          const breastFloor = smoothstep(imfLow, imfLow + 0.062, t)
+          // Broad, lush hemispherical soft-tissue dome (exp 0.52 = natural full human roundness, ZERO bullet/cone!)
+          const domeCore = r2 < 1.90 ? Math.pow(Math.max(0, 1 - r2 / 1.90), 0.52) : 0
+          const softSkirt = Math.exp(-1.10 * r2) * breastFloor
+          // Soften MakeHuman's pointy native apex & add smooth upper-chest pectoral bridge
+          const tipRound = Math.exp(-r2 * 4.0) * femWeight * 0.075 * torso * front * breastFloor
+          const dome = (0.85 * domeCore + 0.15 * softSkirt) * torso * front * sternumClear * breastFloor
+          const lowerFull = smoothstep(0.25, -0.80, dyB)
+          const upperFull = smoothstep(-0.18, 0.90, dyB)
           const lateralFull = smoothstep(-0.15, 0.95, dxB)
-          const medialCleavage = smoothstep(0.35, -0.85, dxB) * smoothstep(0.08, 0.26, ax) * smoothstep(-0.75, 0.65, dyB)
+          const medialCleavage = smoothstep(0.48, -0.88, dxB) * smoothstep(0.04, 0.20, ax) * smoothstep(-0.75, 0.72, dyB)
 
-          const roundBoost = femWeight * 0.16 * domeCore * torso * front * sternumClear
+          const roundBoost = femWeight * 0.19 * domeCore * torso * front * sternumClear * breastFloor
           const proj =
-            (bustDelta * 0.88 * dome + roundBoost) *
+            (bustDelta * 0.86 * dome + roundBoost) *
             bustStrength *
-            (0.84 + 0.34 * lowerFull * (0.42 + 0.58 * bustGravityP) + 0.18 * medialCleavage)
-
-          const underTuck =
-            bell(dyB + 1.15, 0.32) * bell(dxB, 0.80) * Math.max(0, bustSizeP) * (0.35 + 0.55 * bustGravityP) * torso * front * sternumClear
+            (0.78 + 0.48 * lowerFull * (0.45 + 0.55 * bustGravityP) + 0.26 * medialCleavage)
 
           nz +=
-            proj +
-            bustUpperP * 0.30 * dome * upperFull * bustStrength +
-            Math.max(0, bustSizeP) * 0.14 * medialCleavage * dome * bustStrength -
-            underTuck * 0.042 * bustStrength
+            proj -
+            tipRound +
+            bustUpperP * 0.26 * dome * upperFull * bustStrength +
+            Math.max(0, bustSizeP) * 0.22 * medialCleavage * dome * bustStrength
 
+          // Natural gravity drape (gentle downward weight on lower pole, lifted upper-slope)
           y +=
-            (-Math.max(0, bustDelta) * 0.36 * bustGravityP * (0.62 + 0.38 * lowerFull) + bustLiftP * 0.38) *
+            (-Math.max(0, bustDelta) * 0.36 * bustGravityP * (0.58 + 0.42 * lowerFull) + bustLiftP * 0.34) *
             dome *
             bustStrength
 
+          // Gently gather MakeHuman's overly-splayed outer breasts inward so they sit naturally forward!
           nx +=
             side *
-            (bustSepP * 0.20 + bustLateralP * 0.22 * lateralFull - Math.max(0, bustSizeP) * 0.06 * medialCleavage) *
+            (-femWeight * 0.115 + bustSepP * 0.18 + bustLateralP * 0.20 * lateralFull - Math.max(0, bustSizeP) * 0.09 * medialCleavage) *
             dome *
             bustStrength
         }
@@ -513,22 +556,33 @@ function blend(p) {
         const fFront = smoothstep(headZ - 0.18, eyeZ + 0.08, z)
         const dyEye = y - eyeY
 
-        // Feminine craniofacial refinement
+        // AAA Feminine Craniofacial Beauty & Sexual Dimorphism (MetaHuman / Aesthetic Proportions)
         if (femWeight > 0.30) {
           const fw = femWeight
-          const fJaw = bell(dyEye + 0.66, 0.22) * smoothstep(0.14, 0.52, ax) * head
-          nx -= side * fw * 0.068 * fJaw
-          const fChin = bell(dyEye + 0.82, 0.12) * bell(ax, 0.22) * fFront * head
-          nx *= 1 - fw * 0.06 * fChin
-          y += fw * 0.022 * fChin
-          const fCheek = bell(dyEye + 0.19, 0.14) * bell(ax - 0.40, 0.17) * fFront * head
-          nx += side * fw * 0.036 * fCheek
-          nz += fw * 0.042 * fCheek
-          const fNose = bell(dyEye + 0.26, 0.15) * bell(ax, 0.12) * fFront * head
-          nx *= 1 - fw * 0.09 * fNose
-          nz -= fw * 0.022 * fNose
-          const fLip = bell(dyEye + 0.608, 0.068) * bell(ax, 0.18) * fFront * head
-          nz += fw * 0.036 * fLip
+          // Smooth, recessed brow ridge & softly rounded forehead
+          const fBrow = bell(dyEye - 0.14, 0.09) * bell(ax - 0.20, 0.28) * fFront * head
+          nz -= fw * 0.038 * fBrow
+          // Sleek V-oval jawline taper (higher gonial angle, zero heavy square jaw)
+          const fJaw = bell(dyEye + 0.64, 0.23) * smoothstep(0.14, 0.54, ax) * head
+          nx -= side * fw * 0.092 * fJaw
+          // Delicate, slightly narrower & gently lifted chin
+          const fChin = bell(dyEye + 0.82, 0.13) * bell(ax, 0.22) * fFront * head
+          nx *= 1 - fw * 0.095 * fChin
+          y += fw * 0.032 * fChin
+          nz -= fw * 0.018 * fChin
+          // High, softly sculpted cheekbones (zygomatic arch)
+          const fCheek = bell(dyEye + 0.18, 0.14) * bell(ax - 0.39, 0.17) * fFront * head
+          nx += side * fw * 0.048 * fCheek
+          nz += fw * 0.056 * fCheek
+          // Refined, narrower nose bridge & delicately upturned tip
+          const fNose = bell(dyEye + 0.25, 0.15) * bell(ax, 0.12) * fFront * head
+          nx *= 1 - fw * 0.125 * fNose
+          nz -= fw * 0.030 * fNose
+          const fNoseTip = bell(dyEye + 0.33, 0.065) * bell(ax, 0.085) * fFront * head
+          y += fw * 0.020 * fNoseTip
+          // Fuller, softly sculpted Cupid's-bow vermilion lips
+          const fLip = bell(dyEye + 0.56, 0.075) * bell(ax, 0.18) * fFront * head
+          nz += fw * 0.048 * fLip
         }
 
         // Jaw width & taper
@@ -780,12 +834,18 @@ function applyHighResAnatomyAndSkin(
 
     // --- A. EXACT TOPOLOGICAL 3D INNER MOUTH BAG SHADING ---
     const bagW = mouthBagSmooth ? mouthBagSmooth[i] : 0
+    // Normalize MakeHuman's overly dark baked vertex AO (crotch=70, under-glute=126, neutral lip seam=0!)
+    // so clean 3D PBR lighting & micro-sculpted anatomy shine without muddy brown dirt patches!
+    if (bagW < 0.08) {
+      occ[i] = clamp(Math.round(186 + (occ[i] - 186) * 0.44), 148, 255)
+    }
     if (bagW > 0.05) {
-      const b = clamp(bagW, 0, 1)
-      tr *= 1 - 0.72 * b
-      tg *= 1 - 0.88 * b
-      tb *= 1 - 0.86 * b
-      occ[i] = clamp(occ[i] - 115 * b, 32, 255)
+      const openScale = 0.42 + 0.58 * clamp((p.mouthOpen ?? 0) / 50, 0, 1)
+      const b = clamp(bagW, 0, 1) * openScale
+      tr *= 1 - 0.68 * b
+      tg *= 1 - 0.84 * b
+      tb *= 1 - 0.82 * b
+      occ[i] = clamp(occ[i] - 108 * b, 38, 255)
     }
 
     // (4K per-pixel Sun-Kissed / Tan-Line gradients are now computed in view.js fragment shader)
@@ -820,14 +880,14 @@ function applyHighResAnatomyAndSkin(
         // Natural inframammary crease (under-bust fold) or male lower pec shelf
         const creaseT =
           femWeight > 0.5
-            ? nipT - 0.115 - Math.max(0, bustSize - 0.35) * 0.022
+            ? nipT - 0.132 - Math.max(0, bustSize - 0.35) * 0.020
             : 0.645
         const creaseX = femWeight > 0.5 ? nipX * 0.95 : 0.88
         const creaseMask =
-          bell(t - creaseT, 0.024) * bell(ax - creaseX, 0.44) * smoothstep(0.14, 0.36, ax) * front * tMask
-        const creaseStr = femWeight > 0.5 ? 0.25 + bustSize * 0.65 : 0.25 + pecShelf * 0.88 + muscleNorm * 0.4
-        dz -= creaseMask * 0.018 * creaseStr
-        aoDelta -= creaseMask * 4.5 * creaseStr
+          bell(t - creaseT, femWeight > 0.5 ? 0.032 : 0.024) * bell(ax - creaseX, 0.44) * smoothstep(0.14, 0.36, ax) * front * tMask
+        const creaseStr = femWeight > 0.5 ? 0.14 + bustSize * 0.34 : 0.25 + pecShelf * 0.88 + muscleNorm * 0.4
+        dz -= creaseMask * (femWeight > 0.5 ? 0.008 : 0.018) * creaseStr
+        aoDelta -= creaseMask * (femWeight > 0.5 ? 1.8 : 4.5) * creaseStr
 
         // Areola & Nipple 3D sculpting locked dead-center to measured (nipX, nipT)
         if (nippleDetail > 0.01) {
@@ -845,10 +905,19 @@ function applyHighResAnatomyAndSkin(
       // 3. Rectus Abdominis (6-pack), Linea Alba & Navel
       if (t > 0.04 && t < 0.60 && front > 0.25) {
         basis = bSpine
-        // Subtle anatomical navel (belly button) indentation
-        const navel = bell(t - 0.245, 0.022) * bell(ax, 0.085) * front * tMask
-        dz -= navel * 0.055
-        aoDelta -= navel * 22
+        // AAA Sculpted Female Navel (crisp vertical-oval recession + delicate superior umbilical hood!)
+        const navel = bell(t - 0.242, 0.026) * bell(ax, 0.072) * front * tMask
+        const navelHood = bell(t - 0.272, 0.018) * bell(ax, 0.085) * front * tMask
+        dz += -navel * 0.125 + navelHood * 0.032
+        aoDelta -= navel * 32
+        // Subtle anatomical costal arch (lower ribcage contour below bust) & ASIS iliac hip-bone highlights
+        if (femWeight > 0.35) {
+          const costalY = 0.56 - ax * 0.11
+          const costal = bell(t - costalY, 0.038) * smoothstep(0.18, 0.45, ax) * smoothstep(1.15, 0.78, ax) * front * tMask
+          dz += costal * 0.024 * femWeight
+          const asis = bell(t - 0.02, 0.055) * bell(ax - 0.86, 0.18) * front * tMask
+          dz += asis * 0.034 * femWeight
+        }
 
         if (absStrength > 0.02) {
           const abEnvelope = bell(t - 0.34, 0.17) * bell(ax, 0.85) * front * tMask
@@ -869,41 +938,42 @@ function applyHighResAnatomyAndSkin(
         }
       }
 
-      // 4. AAA Back Anatomy: Scapulae, Spinal Furrow, Dimples of Venus, Glute Shelf & Infragluteal Fold
+      // 4. AAA Back Anatomy: Scapulae, Spinal Furrow, Dimples of Venus, Glute Shelf & Curved Infragluteal Fold
       if (back > 0.20) {
-        // Delicate scapulae (shoulder blade) ridges & inter-scapular hollow
-        if (t > 0.58 && t < 0.94) {
+        // Sculpted scapulae (shoulder blades) & inter-scapular contour
+        if (t > 0.56 && t < 0.96) {
           basis = bTorso
-          const scapRidge = bell(ax - 0.68, 0.22) * bell(t - 0.77, 0.095) * back * tMask
-          const scapHollow = bell(ax, 0.24) * bell(t - 0.76, 0.11) * back * tMask
-          const scapStr = 0.45 + 0.40 * muscleNorm + 0.35 * femWeight
-          dz += (-scapRidge * 0.046 + scapHollow * 0.036) * scapStr
-          aoDelta -= scapHollow * 14 * scapStr
+          const scapRidge = bell(ax - 0.66, 0.22) * bell(t - 0.77, 0.095) * back * tMask
+          const scapHollow = bell(ax, 0.22) * bell(t - 0.76, 0.11) * back * tMask
+          const scapStr = 0.55 + 0.40 * muscleNorm + 0.42 * femWeight
+          dz += (-scapRidge * 0.062 + scapHollow * 0.046) * scapStr
+          aoDelta -= scapHollow * 16 * scapStr
         }
-        // Smooth spinal furrow & erector spinae columns
-        if (t > 0.04 && t < 0.94) {
+        // Continuous graceful spinal furrow & smooth erector spinae columns
+        if (t > 0.02 && t < 0.95) {
           basis = t > 0.45 ? bTorso : bSpine
-          const spineFurrow = bell(ax, 0.125) * smoothstep(0.04, 0.18, t) * smoothstep(0.95, 0.80, t) * back * tMask
-          const erector = bell(ax - 0.35, 0.17) * bell(t - 0.38, 0.26) * back * tMask
-          const spineStr = 0.55 + 0.55 * muscleNorm + 0.25 * femWeight
-          dz += (spineFurrow * 0.082 - erector * 0.052) * spineStr
+          const spineFurrow = bell(ax, 0.115) * smoothstep(0.02, 0.16, t) * smoothstep(0.96, 0.80, t) * back * tMask
+          const erector = bell(ax - 0.34, 0.18) * bell(t - 0.36, 0.26) * back * tMask
+          const spineStr = 0.65 + 0.50 * muscleNorm + 0.35 * femWeight
+          dz += (spineFurrow * 0.098 - erector * 0.062) * spineStr
           aoDelta -= spineFurrow * 26 * spineStr
         }
-        // Crisp Sacral Dimples (Dimples of Venus) on lower back
-        if (t > 0.04 && t < 0.22) {
+        // Crisp, authentic Sacral Dimples (Dimples of Venus / PSIS) flanking the sacral triangle!
+        if (t > 0.02 && t < 0.22) {
           basis = bPelvis
-          const dimple = bell(ax - 0.36, 0.085) * bell(t - 0.12, 0.030) * back * tMask * (0.35 + 0.75 * femWeight)
-          dz += dimple * 0.048
-          aoDelta -= dimple * 20
+          const dimple = bell(ax - 0.35, 0.088) * bell(t - 0.105, 0.032) * back * tMask * (0.40 + 0.85 * femWeight)
+          dz += dimple * 0.072
+          aoDelta -= dimple * 24
         }
-        // Gluteal cleft, rounded upper-glute transition & clean infragluteal fold
+        // Clean anatomical gluteal cleft & gently upward-curving infragluteal fold
         if (t > -0.28 && t < 0.12) {
           basis = bPelvis
-          const gluteCleft = bell(ax, 0.105) * bell(t + 0.07, 0.11) * back * tMask
-          const gluteFold = bell(t + 0.198, 0.026) * bell(ax - 0.56, 0.38) * back * tMask
-          const gluteBoost = 1 + clamp((p.glutes ?? 0) / 36, -0.3, 0.75)
-          dz += (gluteCleft * 0.105 + gluteFold * 0.078) * gluteBoost
-          aoDelta -= (gluteCleft * 34 + gluteFold * 28) * gluteBoost
+          const gluteCleft = bell(ax, 0.092) * bell(t + 0.08, 0.125) * back * tMask
+          const foldCurveT = -0.210 + 0.022 * smoothstep(0.45, 1.05, ax)
+          const gluteFold = bell(t - foldCurveT, 0.026) * bell(ax - 0.54, 0.40) * back * tMask
+          const gluteBoost = 1 + clamp((p.glutes ?? 0) / 44, -0.25, 0.60)
+          dz += (gluteCleft * 0.095 + gluteFold * 0.056) * gluteBoost
+          aoDelta -= (gluteCleft * 18 + gluteFold * 7) * gluteBoost
         }
       }
 
@@ -945,7 +1015,7 @@ function applyHighResAnatomyAndSkin(
         dy +=
           (-outerMound * 0.092 * labiaOuter - innerRidge * 0.038 * labiaInner + cleft * 0.105 * cleftDepth) *
           downBias
-        aoDelta -= cleft * 26 * cleftDepth + outerFold * 14 * labiaOuter
+        aoDelta -= cleft * 12 * cleftDepth + outerFold * 6 * labiaOuter
       }
 
       if (dx !== 0 || dy !== 0 || dz !== 0) {
@@ -1460,7 +1530,7 @@ export function generate(p, clothImageData = null) {
 
   const shaderMeta = {
     eyePos: J['l-eye'].clone(),
-      lipY: [pos[466 * 3 + 1] - J['l-eye'].y, pos[495 * 3 + 1] - J['l-eye'].y],
+    lipY: [restCopy[466 * 3 + 1] - J['l-eye'].y, restCopy[495 * 3 + 1] - J['l-eye'].y],
     pelvisPos: J.pelvis.clone(),
     torsoLen: J['l-shoulder'].y - J.pelvis.y,
     nipX,

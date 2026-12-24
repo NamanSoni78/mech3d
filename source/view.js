@@ -62,7 +62,7 @@ const surface = new T.ShaderMaterial({
     sss: { value: 0.45 },
     isSkin: { value: 1.0 },
     skinDetail: { value: 0.78 },
-    keyDir: { value: new T.Vector3(-0.58, 0.88, 0.72).normalize() },
+    keyDir: { value: new T.Vector3(-0.48, 0.54, 0.84).normalize() },
     contrast: { value: 1.0 },
     uEyePos: { value: new T.Vector3(0.284, 6.677, 1.098) },
     uLipY: { value: new T.Vector2(-0.54, -0.67) },
@@ -181,11 +181,14 @@ const surface = new T.ShaderMaterial({
     vec3 baseCol=tint*vTint;
     float localGloss=gloss;
     float localAO=1.0;
+    float specBreak=1.0;
     vec3 microGrad=vec3(0.0);
 
     if(isSkin > 0.5){
-      // 1. MULTI-SCALE PHOTOREALISTIC SILKY 4K DERMAL TEXTURE (ZERO orange-peel, ZERO static!)
-      float macroVar=noise3(vRest*1.9)*0.55+noise3(vRest*4.8)*0.45;
+      // 1. MULTI-SCALE PHOTOREALISTIC LIVING 4K DERMAL TEXTURE (Multi-channel hemoglobin/melanin/subdermal chromophores!)
+      float hemo=noise3(vRest*2.6+vec3(3.1,1.7,5.2))*0.60+noise3(vRest*6.4+vec3(0.8,4.1,2.3))*0.40;
+      float mela=noise3(vRest*1.8+vec3(7.4,4.2,2.9))*0.65+noise3(vRest*4.5+vec3(2.1,1.9,6.7))*0.35;
+      float vein=smoothstep(0.68,0.92,noise3(vRest*5.5+vec3(1.2,8.3,4.1)))*smoothstep(0.15,0.85,uFemWeight);
       float mesoLod=smoothstep(0.11,0.018,fw)*skinDetail;
       float poreLod=smoothstep(0.052,0.009,fw)*skinDetail;
       float fineLod=smoothstep(0.022,0.0035,fw)*skinDetail;
@@ -196,29 +199,32 @@ const surface = new T.ShaderMaterial({
       float porePit=pow(clamp(1.0-p1.x*1.30,0.0,1.0),2.6);
       float microLine=abs(p2.x-0.5)*2.0;
 
-      microGrad+=(mGrain.yzw*0.011*mesoLod + p1.yzw*0.044*poreLod + p2.yzw*0.032*fineLod);
+      microGrad+=(mGrain.yzw*0.012*mesoLod + p1.yzw*0.046*poreLod + p2.yzw*0.034*fineLod);
 
       float freckleRaw=smoothstep(0.76,0.92,noise3(vRest*24.0))*smoothstep(0.55,0.85,noise3(vRest*6.5));
-      float freckleZone=clamp(bell(t-0.92,0.14)*0.65 + smoothstep(0.2,0.8,uFemWeight)*0.25,0.0,0.8)*mesoLod;
+      float freckleZone=clamp(bell(t-0.92,0.14)*0.65 + smoothstep(0.2,0.8,uFemWeight)*0.22,0.0,0.78)*mesoLod;
       vec3 skinRich=vec3(
-        0.965+0.068*macroVar-0.018*porePit*poreLod-0.06*freckleRaw*freckleZone,
-        0.952+0.058*macroVar-0.026*porePit*poreLod-0.10*freckleRaw*freckleZone,
-        0.942+0.048*macroVar-0.030*porePit*poreLod-0.13*freckleRaw*freckleZone
+        0.968+0.044*hemo+0.030*mela-0.012*vein-0.018*porePit*poreLod-0.055*freckleRaw*freckleZone,
+        0.954+0.016*hemo+0.042*mela-0.003*vein-0.026*porePit*poreLod-0.095*freckleRaw*freckleZone,
+        0.946+0.014*hemo+0.026*mela+0.014*vein-0.030*porePit*poreLod-0.125*freckleRaw*freckleZone
       );
       baseCol*=skinRich;
 
-      float clavFlush=bell(t-0.96,0.075)*bell(ax-0.55,0.55)*front*isBody*0.42;
-      float kneeFlush=bell(vRest.y-(uPelvisPos.y-uTorsoLen*0.92),0.42)*vLimb.y*front*0.35;
-      float warmFlush=clavFlush+kneeFlush;
-      baseCol*=vec3(1.0+0.045*warmFlush, 1.0-0.035*warmFlush, 1.0-0.045*warmFlush);
+      float clavFlush=bell(t-0.95,0.085)*bell(ax-0.58,0.62)*front*isBody*0.50;
+      float shFlush=bell(t-0.92,0.10)*smoothstep(0.9,1.5,ax)*0.36;
+      float kneeFlush=bell(vRest.y-(uPelvisPos.y-uTorsoLen*0.92),0.42)*vLimb.y*front*0.42;
+      float gluteFlush=bell(t+0.08,0.18)*bell(ax-0.55,0.55)*back*isBody*0.30*uFemWeight;
+      float warmFlush=clamp(clavFlush+shFlush+kneeFlush+gluteFlush,0.,1.0);
+      baseCol*=vec3(1.0+0.055*warmFlush, 1.0-0.038*warmFlush, 1.0-0.048*warmFlush);
 
-      float sebumZone=clamp(bell(t-0.95,0.12)*0.22 + vLimb.y*front*0.14, 0.0, 0.30);
-      localGloss=clamp(localGloss + sebumZone - 0.24*porePit*poreLod - 0.08*(1.0-microLine)*fineLod, 0.04, 0.85);
+      float sebumZone=clamp(bell(t-0.95,0.12)*0.18 + vLimb.y*front*0.12, 0.0, 0.26);
+      specBreak=mix(1.0, 0.78+0.42*p1.x, 0.55+0.45*poreLod);
+      localGloss=clamp(localGloss + sebumZone - 0.26*porePit*poreLod - 0.09*(1.0-microLine)*fineLod, 0.04, 0.82);
       localAO*=1.0 - 0.075*porePit*poreLod - 0.03*(1.0-microLine)*fineLod;
 
       // 2. PER-PIXEL 4K FACE DETAILS
       float dyEye=vRest.y-uEyePos.y;
-      float fFace=smoothstep(uEyePos.z-0.35,uEyePos.z+0.05,vRest.z)*smoothstep(-1.1,0.5,dyEye);
+      float fFace=smoothstep(uEyePos.z-0.35,uEyePos.z+0.05,vRest.z)*smoothstep(-1.02,-0.76,dyEye);
       if(fFace > 0.05 && ax < 0.72){
         float cheekFlush=bell(dyEye+0.21,0.15)*bell(ax-0.34,0.16)*fFace*(0.45+0.55*uFemWeight);
         float noseFlush=bell(dyEye+0.31,0.085)*bell(ax,0.095)*fFace*0.65;
@@ -230,15 +236,18 @@ const surface = new T.ShaderMaterial({
         float innerDrop=uBrowRaise < 0. ? uBrowRaise*0.062*smoothstep(0.32,0.10,ax) : uBrowRaise*0.055;
         float browArch=0.148+innerDrop+0.036*sin(clamp((ax-0.09)/0.34,0.,1.)*2.65);
         float browThick=0.020+0.005*(1.0-uFemWeight);
-        float browMask=bell(dyEye-browArch,browThick)*smoothstep(0.085,0.13,ax)*smoothstep(0.45,0.34,ax)*fFace;
-        float browHair=0.58+0.42*noise3(vec3(vRest.x*76.,vRest.y*30.,vRest.z*30.));
-        float browAlpha=clamp(browMask*browHair*(0.84-0.06*uFemWeight),0.,0.86);
-        baseCol=mix(baseCol,uHairColor*0.78,browAlpha);
-        localGloss*=(1.-browAlpha*0.65);
+        float browMask=bell(dyEye-browArch,browThick)*smoothstep(0.082,0.13,ax)*smoothstep(0.46,0.34,ax)*fFace;
+        float browHair=0.64+0.36*noise3(vec3(vRest.x*82.,vRest.y*34.,vRest.z*34.));
+        float browAlpha=clamp(browMask*browHair*(0.94-0.02*uFemWeight),0.,0.94);
+        vec3 browTone=mix(uHairColor*0.46, vec3(0.11,0.075,0.055), 0.42);
+        baseCol=mix(baseCol,browTone,browAlpha);
+        localGloss*=(1.-browAlpha*0.70);
 
-        float eyeDist=length(vec2((ax-uEyePos.x)/0.142,(dyEye+0.004)/0.050));
-        float lash=bell(eyeDist-0.92,0.15)*fFace*smoothstep(-0.035,0.025,dyEye);
-        baseCol=mix(baseCol,uHairColor*0.36,lash*(0.56+0.18*uFemWeight));
+        float eyeDist=length(vec2((ax-uEyePos.x)/0.145,(dyEye+0.004)/0.052));
+        float lash=bell(eyeDist-0.92,0.16)*fFace*smoothstep(-0.032,0.025,dyEye);
+        float lidCrease=bell(dyEye-0.058,0.016)*bell(ax-uEyePos.x,0.14)*fFace*uFemWeight;
+        baseCol=mix(baseCol,vec3(0.06,0.045,0.04),clamp(lash*(0.72+0.20*uFemWeight),0.,0.92));
+        baseCol=mix(baseCol,baseCol*vec3(0.84,0.74,0.72),lidCrease*0.42);
 
         // EXACT OUTER VERMILION LIPS (100% locked to measured uLipY for both Male & Female; inner 3D mouth bag shaded topologically!)
         float dzEye=vRest.z-uEyePos.z;
@@ -247,16 +256,16 @@ const surface = new T.ShaderMaterial({
         float lipHalfW=0.205+0.022*uFemWeight+max(0.,sideSmile)*0.028;
         float lipX=ax/lipHalfW;
         float cornerCurve=sideSmile*0.062*lipX*lipX;
-        float outerLipZ=smoothstep(0.275,0.305,dzEye);
-        float upperArc=uLipY.x+0.024+0.014*cos(min(lipX,1.)*3.14159)-0.012*bell(ax,0.028)+cornerCurve;
-        float lowerArc=uLipY.y-0.042-0.016*cos(min(lipX,1.)*1.57)+cornerCurve*0.82;
-        float inLipX=smoothstep(1.04,0.66,lipX);
+        float outerLipZ=smoothstep(0.08,0.16,dzEye);
+        float upperArc=uLipY.x+0.026+0.015*cos(min(lipX,1.)*3.14159)-0.014*bell(ax,0.030)+cornerCurve;
+        float lowerArc=uLipY.y-0.046-0.018*cos(min(lipX,1.)*1.57)+cornerCurve*0.82;
+        float inLipX=smoothstep(1.04,0.64,lipX);
         float lipBody=smoothstep(lowerArc-0.020,lowerArc+0.016,dyEye)*smoothstep(upperArc+0.020,upperArc-0.014,dyEye)*inLipX*outerLipZ*fFace;
         if(lipBody > 0.02){
           float lipCrease=0.93+0.07*sin(vRest.x*165.0+noise3(vRest*42.0)*2.2);
-          vec3 lipTone=mix(tint*vec3(0.95,0.68,0.65),vec3(0.68,0.29,0.33),0.36+0.26*uFemWeight)*lipCrease;
-          baseCol=mix(baseCol,lipTone,lipBody*0.76);
-          localGloss=mix(localGloss,max(gloss,0.62),lipBody*0.85);
+          vec3 lipTone=mix(tint*vec3(0.92,0.56,0.54),vec3(0.62,0.23,0.26),0.34+0.30*uFemWeight)*lipCrease;
+          baseCol=mix(baseCol,lipTone,lipBody*0.72);
+          localGloss=mix(localGloss,max(gloss,0.68),lipBody*0.88);
           microGrad+=vec3(sin(vRest.x*155.0)*0.016*poreLod*lipBody,0.0,0.0);
         }
       }
@@ -269,8 +278,8 @@ const surface = new T.ShaderMaterial({
           float edgeNoise=0.90+0.20*noise3(vRest*24.0);
           float areolaMask=smoothstep(1.22,0.58,r*edgeNoise)*front*isBody;
           float papMask=smoothstep(0.42,0.16,r)*front*isBody;
-          vec3 areolaCol=baseCol*vec3(0.83,0.58,0.54);
-          vec3 papCol=baseCol*vec3(0.76,0.50,0.47);
+          vec3 areolaCol=baseCol*vec3(0.77,0.51,0.46);
+          vec3 papCol=baseCol*vec3(0.71,0.44,0.40);
           baseCol=mix(baseCol,areolaCol,clamp(areolaMask*(0.48+0.36*uNippleDetail),0.,0.82));
           baseCol=mix(baseCol,papCol,clamp(papMask*(0.42+0.36*uNippleDetail),0.,0.80));
           vec4 mont=noise3d(vRest*52.0);
@@ -290,9 +299,9 @@ const surface = new T.ShaderMaterial({
           float cleft=bell(ax,0.022)*zone*pClf*pDet;
           float innerLabia=bell(ax-0.040,0.018)*smoothstep(-0.32,-0.24,t)*smoothstep(-0.18,-0.22,t)*pInn*pDet;
           float outerCrease=bell(ax-0.185,0.030)*zone*pOut*pDet;
-          localAO*=1.-clamp(cleft*0.36+outerCrease*0.14,0.,0.48);
-          vec3 innerCol=baseCol*vec3(0.95,0.75,0.73);
-          baseCol=mix(baseCol,innerCol,clamp((cleft*0.58+innerLabia*0.52),0.,0.62));
+          localAO*=1.-clamp(cleft*0.18+outerCrease*0.07,0.,0.25);
+          vec3 innerCol=baseCol*vec3(0.97,0.80,0.79);
+          baseCol=mix(baseCol,innerCol,clamp((cleft*0.42+innerLabia*0.38),0.,0.48));
         }
       }
 
@@ -354,28 +363,32 @@ const surface = new T.ShaderMaterial({
     vec3 keyDiff=clamp((vec3(NdotL)+wrapW)/(vec3(1.0)+wrapW),0.0,1.0);
     float termGlow=smoothstep(-0.22,0.38,NdotL)*(1.0-smoothstep(0.12,0.78,NdotL))*sss;
 
-    vec3 Lfill=normalize(vec3(0.76,0.24,0.44));
-    vec3 Lkick=normalize(vec3(0.62,0.52,-0.58));
+    vec3 Lfill=normalize(vec3(0.78,0.22,0.52));
+    vec3 Lkick=normalize(vec3(0.64,0.46,-0.62));
+    vec3 Lkick2=normalize(vec3(-0.62,0.38,-0.68));
+    vec3 Lbounce=normalize(vec3(0.08,-0.78,0.62));
     float fill=max(0.,dot(N,Lfill));
     float kick=max(0.,dot(N,Lkick));
-    vec3 hemiAmb=mix(vec3(0.24,0.21,0.195),vec3(0.32,0.34,0.38),N.y*0.5+0.5)*(1.14-0.16*contrast);
+    float kick2=max(0.,dot(N,Lkick2));
+    float underBounce=max(0.,dot(N,Lbounce));
+    vec3 hemiAmb=mix(vec3(0.27,0.23,0.215),vec3(0.32,0.34,0.38),N.y*0.5+0.5)*(1.12-0.14*contrast);
 
-    float F=0.028+(1.0-0.028)*pow(1.0-VdotH,5.0);
-    float roughBroad=clamp(0.56-localGloss*0.24,0.26,0.68);
-    float roughSharp=clamp(0.28-localGloss*0.14,0.12,0.38);
-    float specKey=(ggxD(NdotH,roughBroad)*0.22 + ggxD(NdotH,roughSharp)*0.09)*F*max(0.,NdotL)*1.65;
+    float F=0.026+(1.0-0.026)*pow(1.0-VdotH,5.0);
+    float roughBroad=clamp(0.64-localGloss*0.20,0.34,0.76);
+    float roughSharp=clamp(0.34-localGloss*0.14,0.16,0.44);
+    float specKey=(ggxD(NdotH,roughBroad)*0.19 + ggxD(NdotH,roughSharp)*0.065)*F*max(0.,NdotL)*1.55*specBreak;
     vec3 Hfill=normalize(Lfill+V);
-    float specFill=ggxD(max(0.,dot(N,Hfill)),roughBroad+0.10)*0.08*F*fill;
+    float specFill=ggxD(max(0.,dot(N,Hfill)),roughBroad+0.12)*0.07*F*fill*specBreak;
 
-    float fuzz=pow(1.0-NdotV,3.8)*(0.26+0.74*keyDiff.r)*sss;
+    float fuzz=pow(1.0-NdotV,3.6)*(0.30+0.70*keyDiff.r)*sss;
 
-    vec3 diffuse=hemiAmb + vec3(0.92,0.88,0.83)*keyDiff*contrast + vec3(0.22,0.245,0.285)*fill*(1.12-0.14*contrast);
-    vec3 sssCol=vec3(0.95,0.38,0.24)*termGlow*0.17;
-    vec3 specCol=vec3(1.0,0.975,0.95)*(specKey+specFill + 0.22*kick*kick*F*3.2) + mix(baseCol,vec3(1.0,0.95,0.90),0.55)*fuzz*0.18;
+    vec3 diffuse=hemiAmb + vec3(0.93,0.89,0.84)*keyDiff*contrast + vec3(0.24,0.26,0.30)*fill*(1.10-0.12*contrast) + vec3(0.24,0.175,0.145)*underBounce*(0.55+0.45*sss);
+    vec3 sssCol=vec3(0.96,0.40,0.26)*termGlow*0.19;
+    vec3 specCol=vec3(1.0,0.975,0.95)*(specKey+specFill + (0.24*kick*kick + 0.16*kick2*kick2)*F*3.2) + mix(baseCol,vec3(1.0,0.95,0.89),0.58)*fuzz*0.28;
 
-    float aoPow=mix(1.38,1.88,clamp(contrast-0.7,0.,1.));
-    float aoFactor=(0.18+0.82*pow(clamp(light,0.,1.),aoPow))*localAO;
-    vec3 aoTint=mix(vec3(aoFactor), pow(vec3(aoFactor), vec3(0.75, 0.96, 1.08)), sss*0.55);
+    float aoPow=mix(1.26,1.72,clamp(contrast-0.7,0.,1.));
+    float aoFactor=(0.24+0.76*pow(clamp(light,0.,1.),aoPow))*localAO;
+    vec3 aoTint=mix(vec3(aoFactor), pow(vec3(aoFactor), vec3(0.72, 0.94, 1.07)), sss*0.62);
 
     vec3 linCol=(baseCol*(diffuse+sssCol))*aoTint + specCol*(0.35+0.65*aoFactor);
     vec3 c=aces(linCol*1.10);
@@ -389,7 +402,7 @@ const surface = new T.ShaderMaterial({
 const eyeMaterial = new T.ShaderMaterial({
   uniforms: {
     irisColor: { value: new T.Vector3(0.45, 0.34, 0.20) },
-    keyDir: { value: new T.Vector3(-0.58, 0.88, 0.72).normalize() },
+    keyDir: { value: new T.Vector3(-0.48, 0.54, 0.84).normalize() },
   },
   vertexShader: `
   attribute vec3 eyeDir;
@@ -414,20 +427,25 @@ const eyeMaterial = new T.ShaderMaterial({
     float fwd=smoothstep(-0.1,0.4,vLocal.z);
     float ang=atan(vLocal.y,vLocal.x);
     float fibers=0.78+0.22*sin(ang*28.0+r*14.0)+0.12*cos(ang*52.0-r*8.0);
-    // Sclera (off-white with warm outer shading)
-    vec3 col=mix(vec3(0.88,0.83,0.81),vec3(0.96,0.95,0.94),smoothstep(0.65,0.34,r));
-    // Iris with dark outer limbal ring & golden inner collarette
+    // Sclera (realistic warm ivory with subtle corner vascular AO)
+    float cornerAO=smoothstep(0.66,0.34,r);
+    vec3 col=mix(vec3(0.84,0.77,0.75),vec3(0.95,0.94,0.93),cornerAO);
+    // Iris with dark outer limbal ring, fibrous stroma, & warm golden inner collarette
     float irisMask=smoothstep(0.38,0.33,r)*fwd;
-    float limbal=smoothstep(0.28,0.36,r);
-    vec3 irisCol=mix(irisColor*fibers*1.15,irisColor*0.32,limbal*0.75);
+    float limbal=smoothstep(0.27,0.36,r);
+    float collarette=smoothstep(0.24,0.16,r)*smoothstep(0.11,0.15,r);
+    vec3 irisCol=mix(irisColor*fibers*1.18,irisColor*0.26,limbal*0.80);
+    irisCol=mix(irisCol,irisCol*vec3(1.22,1.10,0.85),collarette*0.42);
     col=mix(col,irisCol,irisMask);
-    // Crisp black pupil
-    float pupilMask=smoothstep(0.155,0.125,r)*fwd;
-    col=mix(col,vec3(0.02,0.02,0.03),pupilMask);
+    // Deep crisp pupil
+    float pupilMask=smoothstep(0.152,0.122,r)*fwd;
+    col=mix(col,vec3(0.015,0.015,0.022),pupilMask);
+    // Natural upper-eyelid & lash cast shadow across top ~28% of eyeball (eliminates wide-eyed CG stare!)
+    float lidShadow=mix(0.42,1.0,smoothstep(0.36,0.04,vLocal.y));
     float key=max(0.,dot(N,L));
-    float spec=pow(max(0.,dot(N,normalize(L+V))),140.0)*1.35;
-    float spec2=pow(max(0.,dot(N,normalize(vec3(0.55,0.65,0.8)+V))),90.0)*0.45;
-    vec3 outCol=col*(0.42+0.68*key)+vec3(1.0)*(spec+spec2);
+    float spec=pow(max(0.,dot(N,normalize(L+V))),180.0)*1.45*mix(0.45,1.0,lidShadow);
+    float spec2=pow(max(0.,dot(N,normalize(vec3(0.52,0.58,0.82)+V))),110.0)*0.42;
+    vec3 outCol=col*(0.44+0.66*key)*lidShadow+vec3(1.0,0.99,0.97)*(spec+spec2);
     gl_FragColor=vec4(outCol,1.);
   }`,
 })
@@ -438,7 +456,7 @@ const hairMaterial = new T.ShaderMaterial({
   uniforms: {
     hairColor: { value: new T.Vector3(0.18, 0.13, 0.10) },
     shine: { value: 0.52 },
-    keyDir: { value: new T.Vector3(-0.58, 0.88, 0.72).normalize() },
+    keyDir: { value: new T.Vector3(-0.48, 0.54, 0.84).normalize() },
     contrast: { value: 1.0 },
   },
   vertexShader: `
@@ -574,7 +592,7 @@ function tint(p, shaderMeta = null) {
     surface.uniforms.keyDir.value.set(0.75, 0.85, 0.42).normalize()
     surface.uniforms.contrast.value = 1.15
   } else {
-    surface.uniforms.keyDir.value.set(-0.58, 0.88, 0.72).normalize()
+    surface.uniforms.keyDir.value.set(-0.48, 0.54, 0.84).normalize()
     surface.uniforms.contrast.value = 1.0
   }
   hairMaterial.uniforms.keyDir.value.copy(surface.uniforms.keyDir.value)
