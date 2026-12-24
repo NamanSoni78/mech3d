@@ -10,6 +10,7 @@ const bell = (x, s) => Math.exp((-x * x) / (2 * s * s))
 export const CLOTH_TOPS = [
   'None',
   'T-Shirt',
+  'V-Neck',
   'Tank Top',
   'Crop Top',
   'Sports Bra',
@@ -26,8 +27,11 @@ export const CLOTH_BOTTOMS = [
   'Shorts',
   'Leggings',
   'Jeans',
+  'Bermuda',
+  'Pleated Skirt',
   'Mini Skirt',
   'Midi Skirt',
+  'Maxi Skirt',
 ]
 
 export const CLOTH_FABRICS = {
@@ -39,6 +43,13 @@ export const CLOTH_FABRICS = {
 }
 
 export const CLOTH_OUTFIT_PRESETS = {
+  'Day dress': { clothTop: 'V-Neck', clothBottom: 'Midi Skirt', clothTopColor: '#487973', clothBottomColor: '#487973', clothFabric: 'Cotton', clothTrim: 40, clothHem: 0, clothFlare: 40 },
+  'Column dress': { clothTop: 'Tank Top', clothBottom: 'Maxi Skirt', clothTopColor: '#622941', clothBottomColor: '#622941', clothFabric: 'Silk', clothTrim: 20, clothHem: -6, clothFlare: 8 },
+  'Skater dress': { clothTop: 'Long Sleeve', clothBottom: 'Pleated Skirt', clothTopColor: '#34405b', clothBottomColor: '#34405b', clothFabric: 'Cotton', clothTrim: 34, clothHem: 7, clothFlare: 60 },
+  Tennis: { clothTop: 'V-Neck', clothBottom: 'Pleated Skirt', clothTopColor: '#eee9df', clothBottomColor: '#26584b', clothFabric: 'Cotton', clothTrim: 75 },
+  Explorer: { clothTop: 'Jacket', clothBottom: 'Bermuda', clothTopColor: '#b26438', clothBottomColor: '#344643', clothFabric: 'Cotton', clothTrim: 80 },
+  Evening: { clothTop: 'Tank Top', clothBottom: 'Midi Skirt', clothTopColor: '#853148', clothBottomColor: '#853148', clothFabric: 'Silk', clothTrim: 24 },
+  Commuter: { clothTop: 'Jacket', clothBottom: 'Jeans', clothTopColor: '#3a4956', clothBottomColor: '#25354e', clothFabric: 'Denim', clothTrim: 70 },
   None: { clothTop: 'None', clothBottom: 'None' },
   Underwear: { clothTop: 'Sports Bra', clothBottom: 'Briefs', clothFabric: 'Cotton', clothTopColor: '#232732', clothBottomColor: '#232732' },
   Swimwear: { clothTop: 'Bikini Top', clothBottom: 'Bikini Bottom', clothFabric: 'Spandex', clothTopColor: '#1f6f8b', clothBottomColor: '#1f6f8b' },
@@ -48,7 +59,7 @@ export const CLOTH_OUTFIT_PRESETS = {
 }
 
 // Compute foreground bounding box of an image canvas (for accurate garment UV alignment)
-export function detectImageForegroundBounds(canvas) {
+export function detectImageForegroundBounds(canvas, fullBody = false) {
   const w = canvas.width,
     h = canvas.height
   const ctx = canvas.getContext('2d')
@@ -71,19 +82,37 @@ export function detectImageForegroundBounds(canvas) {
     minY = h,
     maxY = 0,
     fg = 0
+  const occupied = []
   const step = Math.max(1, Math.floor(Math.min(w, h) / 160))
   for (let y = 0; y < h; y += step) {
+    let left=w, right=0, count=0
     for (let x = 0; x < w; x += step) {
       const k = (y * w + x) * 4
       const a = data[k + 3]
       const dist = Math.hypot(data[k] - br, data[k + 1] - bg, data[k + 2] - bb)
-      if (a > 40 && dist > 22) {
+      if (a > 40 && (dist > 22 || data[3] < 40)) {
+        left=Math.min(left,x); right=Math.max(right,x); count++
         fg++
         if (x < minX) minX = x
         if (x > maxX) maxX = x
         if (y < minY) minY = y
         if (y > maxY) maxY = y
       }
+    }
+    if (count*step > w*.022) occupied.push({y,left,right,count})
+  }
+  // Ground lines, shadows and framing marks should not determine the
+  // width of a person. Measure the sustained silhouette above the knees.
+  if (fullBody && occupied.length > 12) {
+    const first=occupied[0].y, last=occupied.at(-1).y
+    const trunk=occupied.filter(row=>row.y>first+.18*(last-first) && row.y<first+.62*(last-first))
+    if (trunk.length) {
+      const percentile=(key,t)=>trunk.map(r=>r[key]).sort((a,b)=>a-b)[Math.floor(t*trunk.length)]
+      minX=percentile('left',.08)
+      maxX=percentile('right',.92)
+      minY=first
+      const base=occupied.filter(r=>r.right-r.left < (maxX-minX)*1.32)
+      maxY=base.at(-1)?.y ?? last
     }
   }
   if (fg < 20 || maxX - minX < w * 0.1 || maxY - minY < h * 0.1) {
@@ -97,52 +126,15 @@ export function detectImageForegroundBounds(canvas) {
   }
 }
 
-// Build a clean 2-panel (Front left half [0..0.5], Back right half [0.5..1.0]) cloth texture atlas
-export function buildClothTextureAtlas(frontCanvas, backCanvas = null, bounds = null) {
-  const b = bounds || detectImageForegroundBounds(frontCanvas)
-  const atlasW = 1024,
-    atlasH = 1024
-  const c = document.createElement('canvas')
-  c.width = atlasW
-  c.height = atlasH
-  const ctx = c.getContext('2d')
-
-  // Crop to foreground bounds so background margins never bleed onto the 3D garment
-  const sx = Math.round(b.minX * frontCanvas.width)
-  const sy = Math.round(b.minY * frontCanvas.height)
-  const sw = Math.max(16, Math.round((b.maxX - b.minX) * frontCanvas.width))
-  const sh = Math.max(16, Math.round((b.maxY - b.minY) * frontCanvas.height))
-
-  // Left half: Front projection
-  ctx.drawImage(frontCanvas, sx, sy, sw, sh, 0, 0, 512, 1024)
-
-  // Right half: Back projection (use actual backCanvas if provided, else cleanly mirrored front)
-  if (backCanvas) {
-    const bb = detectImageForegroundBounds(backCanvas)
-    const bsx = Math.round(bb.minX * backCanvas.width)
-    const bsy = Math.round(bb.minY * backCanvas.height)
-    const bsw = Math.max(16, Math.round((bb.maxX - bb.minX) * backCanvas.width))
-    const bsh = Math.max(16, Math.round((bb.maxY - bb.minY) * backCanvas.height))
-    ctx.drawImage(backCanvas, bsx, bsy, bsw, bsh, 512, 0, 512, 1024)
-  } else {
-    ctx.save()
-    ctx.translate(1024, 0)
-    ctx.scale(-1, 1)
-    ctx.drawImage(frontCanvas, sx, sy, sw, sh, 0, 0, 512, 1024)
-    ctx.restore()
-  }
-  return c
-}
-
 // Sample normalized depth [0..1] from a neural depth map at normalized garment UV (u in [0..1], v in [0..1], v=0 top)
 function sampleDepthRelief(depthObj, u, v, bounds) {
-  if (!depthObj || !depthObj.depth) return 0
+  if (!depthObj?.data) return 0
   const b = bounds || { minX: 0.08, maxX: 0.92, minY: 0.05, maxY: 0.95 }
   const nx = clamp(b.minX + u * (b.maxX - b.minX), 0, 1)
   const ny = clamp(b.minY + v * (b.maxY - b.minY), 0, 1)
   const px = clamp(Math.floor(nx * (depthObj.width - 1)), 0, depthObj.width - 1)
   const py = clamp(Math.floor(ny * (depthObj.height - 1)), 0, depthObj.height - 1)
-  const center = depthObj.depth[py * depthObj.width + px]
+  const center = depthObj.data[py * depthObj.width + px]
   // Compute high-pass local relief relative to neighborhood so seams, collars, lapels & folds stand out cleanly
   const r = Math.max(2, Math.round(depthObj.width * 0.03))
   let sum = 0,
@@ -155,7 +147,7 @@ function sampleDepthRelief(depthObj, u, v, bounds) {
   ]) {
     const qx = clamp(px + dx, 0, depthObj.width - 1)
     const qy = clamp(py + dy, 0, depthObj.height - 1)
-    sum += depthObj.depth[qy * depthObj.width + qx]
+    sum += depthObj.data[qy * depthObj.width + qx]
     cnt++
   }
   const localAvg = sum / cnt
@@ -163,476 +155,452 @@ function sampleDepthRelief(depthObj, u, v, bounds) {
   return clamp((center - 0.35) * 0.45 + (center - localAvg) * 2.4, -0.35, 1.0)
 }
 
-// Build a flared skirt shell anchored around the waist & draping naturally past hips/thighs
-function buildSkirtMesh(P, restSmooth, armMaskSmooth, J, p, pelvisMat, scale, floor, correction, style, clothImageData) {
-  const isMini = style === 'Mini Skirt'
-  const pelY = J.pelvis.y
-  const pelZ = J.pelvis.z
-  const shY = J['l-shoulder'].y
-  const len = shY - pelY
-  const kneeY = J['l-knee'].y
-
-  // Measure waist and hip cross-section radii from restSmooth
-  const topY = pelY + 0.25 * len
-  const botY = isMini ? pelY - 0.46 * len : pelY - 0.88 * (pelY - kneeY)
-  const fit = (p.clothFit ?? 30) / 100
-  const wrinkles = (p.clothWrinkles ?? 35) / 100
-  const depthReliefAmt = (p.clothDepthRelief ?? 55) / 100
-
-  // Sample exact body contour radius at 36 angles around waist & hip levels
-  const segs = 48
-  const rings = 22
-  const waistRad = new Float32Array(segs).fill(1.2)
-  const hipRad = new Float32Array(segs).fill(1.6)
-  const count = restSmooth.length / 3
-  for (let i = 0; i < count; i++) {
-    if (armMaskSmooth[i] > 0.2) continue
-    const rx = restSmooth[i * 3],
-      ry = restSmooth[i * 3 + 1],
-      rz = restSmooth[i * 3 + 2] - pelZ
-    const t = (ry - pelY) / len
-    if (Math.abs(t - 0.25) < 0.06 || Math.abs(t + 0.04) < 0.08) {
-      const ang = Math.atan2(rx, rz) // 0 = +Z front
-      const bin = ((Math.round(((ang / (Math.PI * 2)) + 1) * segs) % segs) + segs) % segs
-      const r = Math.hypot(rx, rz)
-      if (Math.abs(t - 0.25) < 0.06 && r > waistRad[bin]) waistRad[bin] = r
-      if (Math.abs(t + 0.04) < 0.08 && r > hipRad[bin]) hipRad[bin] = r
-    }
-  }
-  // Smooth circular radii
-  const smoothRing = (arr) => {
-    const out = new Float32Array(segs)
-    for (let s = 0; s < segs; s++) {
-      out[s] =
-        (arr[(s - 2 + segs) % segs] * 0.1 +
-          arr[(s - 1 + segs) % segs] * 0.25 +
-          arr[s] * 0.3 +
-          arr[(s + 1) % segs] * 0.25 +
-          arr[(s + 2) % segs] * 0.1)
-    }
-    return out
-  }
-  const wR = smoothRing(waistRad)
-  const hR = smoothRing(hipRad)
-
-  const verts = []
-  const uvs = []
-  const indices = []
-  const v = new V()
-
-  for (let r = 0; r <= rings; r++) {
-    const vf = r / rings // 0 = waist top, 1 = bottom hem
-    const y = topY + (botY - topY) * vf
-    const flare = (isMini ? 0.34 : 0.62) * Math.pow(vf, 1.15) * (1 + fit * 0.85)
-    for (let s = 0; s <= segs; s++) {
-      const sb = s % segs
-      const ang = (sb / segs) * Math.PI * 2 // 0 = front (+Z)
-      const sinA = Math.sin(ang),
-        cosA = Math.cos(ang)
-      // Blend from waist contour to hip contour then flare outward
-      const baseR = wR[sb] * (1 - smoothstep(0, 0.42, vf)) + hR[sb] * smoothstep(0, 0.42, vf)
-      const pleat = Math.sin(ang * 10 + vf * 1.4) * 0.045 * wrinkles * smoothstep(0.08, 0.9, vf)
-      const waistBand = r === 0 ? -0.02 : r === 1 ? 0.025 : 0
-      let rad = baseR + 0.14 + fit * 0.09 + flare + pleat + waistBand
-
-      // UV mapping (front vs back panel for Image-to-Cloth)
-      const isFront = cosA >= 0
-      const uPanel = isFront ? clamp(0.5 + sinA * 0.48, 0.02, 0.98) : clamp(0.5 - sinA * 0.48, 0.02, 0.98)
-      const uAtlas = isFront ? uPanel * 0.5 : 0.5 + uPanel * 0.5
-      const vAtlas = clamp(0.45 + vf * (isMini ? 0.25 : 0.42), 0.02, 0.98)
-
-      if (clothImageData?.frontDepth && depthReliefAmt > 0.01) {
-        const dObj = !isFront && clothImageData.backDepth ? clothImageData.backDepth : clothImageData.frontDepth
-        rad += sampleDepthRelief(dObj, uPanel, vAtlas, clothImageData.bounds) * 0.14 * depthReliefAmt
+// Independent projection planes. Duplicate UVs at panel seams after computing
+// normals on the welded mesh so seams never interpolate across other photos.
+const views = ['front', 'back', 'left', 'right', 'top', 'bottom']
+export function buildClothTextureAtlas(front, back = null, bounds = null, extra = {}, fullBody = false) {
+  const images = { ...extra, front, back: back || front }
+  const names = views.filter(name => images[name])
+  const cols = names.length > 4 ? 3 : 2
+  const rows = Math.ceil(names.length / cols)
+  const atlas = document.createElement('canvas')
+  const size = 1024
+  atlas.width = cols * size
+  atlas.height = rows * size
+  const ctx = atlas.getContext('2d', { willReadFrequently: true })
+  atlas.panels = {}
+  let frontPixels
+  // In full-body references a forearm often hides the side seam. Only
+  // replace a strong color outlier if both edges agree with the front
+  // fabric at the same height. Leave isolated garment panels untouched.
+  function cleanProfile(pixels) {
+    const dist=(a,b)=>Math.abs((a&255)-(b&255))+Math.abs(((a>>8)&255)-((b>>8)&255))+Math.abs(((a>>16)&255)-((b>>16)&255))
+    for(let y=0;y<size;y++) {
+      const start=y*size
+      const left=pixels[start+140],right=pixels[start+880]
+      const ref=frontPixels[start+375]
+      const wristZone=y>.41*size && y<.615*size
+      // At hand height the photographed limb can touch one profile edge.
+      // Use the matching edge alone when the opposite one is occluded.
+      if (wristZone) {
+        // Include the side of the far trouser leg when the fingers cover
+        // both profile edges. Avoid replacing details on a patterned front.
+        const opposite = frontPixels[start+649]
+        if (dist(ref,opposite)<90) {
+          const edge=dist(left,ref)<dist(right,ref)?left:right
+          const match=dist(edge,ref)<85 ? edge : ref
+          for(let k=start;k<start+size;k++) {
+            if(Math.min(dist(pixels[k],ref),dist(pixels[k],match))>92) pixels[k]=match
+          }
+          continue
+        }
       }
-
-      v.set(sinA * rad, y, pelZ + cosA * rad).applyMatrix4(pelvisMat).multiplyScalar(scale)
-      v.y -= floor
-      v.multiplyScalar(correction)
-      verts.push(v.x, v.y, v.z)
-      uvs.push(uAtlas, 1 - vAtlas)
+      if(dist(left,ref)>145 || dist(right,ref)>145 || dist(left,right)>115) continue
+      for(let x=0;x<size;x++){
+        const k=start+x, color=pixels[k]
+        if(Math.min(dist(color,left),dist(color,right),dist(color,ref))>109)
+          pixels[k]=x<512?left:right
+      }
     }
   }
+  names.forEach((name, i) => {
+    const canvas = images[name]
+    const standing = fullBody && name !== 'top' && name !== 'bottom'
+    const b = standing ? detectImageForegroundBounds(canvas,true) :
+      (canvas === front && bounds) || detectImageForegroundBounds(canvas)
+    const x = i % cols, y = Math.floor(i / cols)
+    const mirror = name === 'back' && !back
+    atlas.panels[name] = { x, y, cols, rows, bounds: b, mirror }
+    ctx.save()
+    ctx.translate(size * (x + Number(mirror)), size * y)
+    if (mirror) ctx.scale(-1, 1)
+    ctx.drawImage(canvas, b.minX * canvas.width, b.minY * canvas.height,
+      (b.maxX - b.minX) * canvas.width, (b.maxY - b.minY) * canvas.height,
+      0, 0, size, size)
+    ctx.restore()
 
-  const rowStride = segs + 1
-  for (let r = 0; r < rings; r++) {
-    for (let s = 0; s < segs; s++) {
-      const a = r * rowStride + s
-      const b = a + 1
-      const c = a + rowStride + 1
-      const d = a + rowStride
-      indices.push(a, d, c, a, c, b)
+    // Expand the nearest opaque row colors beyond the silhouette to stop
+    // edge bleed on transparent and evenly lit flat-lay backgrounds.
+    const img = ctx.getImageData(x * size, y * size, size, size)
+    const data = img.data, pixels = new Uint32Array(data.buffer)
+    const src = canvas.getContext('2d')
+    const bg = src.getImageData(0, 0, 1, 1).data
+    function outside(i) {
+      const k = i * 4
+      return data[k + 3] < 64 || (bg[3] > 245 &&
+        Math.abs(data[k] - bg[0]) + Math.abs(data[k+1] - bg[1]) + Math.abs(data[k+2] - bg[2]) < 31)
     }
-  }
+    let last = -1
+    for (let row = 0; row < size; row++) {
+      const start = row * size, end = start + size
+      let a = start, b = end - 1
+      while (a <= b && outside(a)) a++
+      while (b >= a && outside(b)) b--
+      if (a > b) continue
+      // Restrict a standing front/back reference to the torso between
+      // the underarm gaps. Extend the garment color across the gaps so
+      // stray hands and background cannot print on the fitted surface.
+      if (standing && row > .25*size && row < .59*size && (name==='front'||name==='back')) {
+        const mid=start+size/2
+        if (!outside(mid)) {
+          let l=mid,r=mid
+          while(l>a&&!outside(l-1)) l--
+          while(r<b&&!outside(r+1)) r++
+          if(r-l>size*.23) { a=l; b=r }
+        }
+      }
+      pixels.fill(pixels[a], start, a)
+      pixels.fill(pixels[b], b + 1, end)
+      for (let j = a + 1; j < b; j++) if (data[j * 4 + 3] < 64 || (standing && outside(j))) pixels[j] = pixels[j-1]
+      for (let j = last + 1; j < row; j++) pixels.copyWithin(j * size, start, end)
+      last = row
+    }
+    if (last >= 0) for (let j = last + 1; j < size; j++)
+      pixels.copyWithin(j * size, last * size, (last + 1) * size)
+    if (fullBody && name==='front') frontPixels=pixels
+    if (fullBody && (name==='left'||name==='right')) cleanProfile(pixels)
+    ctx.putImageData(img, x * size, y * size)
+  })
+  return atlas
+}
 
+// Paper-pattern coordinates are evaluated before skinning. The projected
+// logo, trim and fabric grain stay attached as the model changes pose.
+function finishGarment(verts, indices, pattern, details, image, relief, scale) {
+  if (!indices.length) return null
   const g = new BufferGeometry()
   g.setAttribute('position', new BufferAttribute(new Float32Array(verts), 3))
-  g.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2))
   g.setIndex(indices)
   g.computeVertexNormals()
+  const panels = image?.atlasCanvas?.panels
+  const uv = []
+  if (!panels) {
+    for (let i = 0; i < pattern.length; i += 3) uv.push(pattern[i], pattern[i + 1])
+    g.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2))
+    g.setAttribute('tailoring', new BufferAttribute(new Float32Array(details), 3))
+    return g
+  }
+  const copy = [], normals = [], trim = [], out = [], cache = new Map()
+  const normal = g.attributes.normal.array
+  const R = new V(), S = new V(), T = new V()
+  function project(i, name) {
+    const k = i * 3, x = pattern[k], y = pattern[k+1], z = pattern[k+2]
+    let u = x, v = y
+    if (name === 'back') u = 1 - x
+    if (name === 'left') u = 1 - z
+    if (name === 'right') u = z
+    if (name === 'top') v = z
+    if (name === 'bottom') v = 1 - z
+    if (image.isFullBody && name !== 'top' && name !== 'bottom') {
+      // Compress toward the garment interior near exposed wrists and neck.
+      const profile=name==='left'||name==='right'
+      const inset = profile ? .76 : .85
+      u=.5+(u-.5)*inset
+      if(v<.26) v=.26+(v-.26)*.43
+      if(v>.84) v=.84+(v-.84)*.46
+    }
+    return [clamp(u, .008, .992), clamp(v, .008, .992)]
+  }
+  const displaced = new Set()
+  function add(i, name, standing) {
+    const id = i * 12 + views.indexOf(name) + (standing==='back'?6:0)
+    if (cache.has(id)) return cache.get(id)
+    const k = i * 3, index = copy.length / 3
+    const [u,v] = project(i, name), panel = panels[name]
+    // One displacement per shared point, including UV seam vertices.
+    if (relief > 0 && !displaced.has(i)) {
+      const depth = image.depths?.[name] || (name === 'front' || panel.mirror
+        ? image.frontDepth : name === 'back' ? image.backDepth : null)
+      const d = clamp(sampleDepthRelief(depth, panel.mirror ? 1-u : u, v, panel.bounds), -.09, .65)
+      for (let j = 0; j < 3; j++) verts[k+j] += normal[k+j] * d * relief * scale * .14
+      displaced.add(i)
+    }
+    for (let j = 0; j < 3; j++) {
+      copy.push(verts[k+j])
+      normals.push(normal[k+j])
+      trim.push(details[k+j])
+    }
+    // Overhead full-body photos usually show hair or shoe soles.
+    // Use their depth and retain the standing view for fabric color.
+    const [cu,cv]=standing===name ? [u,v] : project(i,standing)
+    const tile=panels[standing]
+    uv.push((tile.x + cu) / tile.cols, 1 - (tile.y + cv) / tile.rows)
+    cache.set(id, index)
+    return index
+  }
+  for (let f = 0; f < indices.length; f += 3) {
+    const a = indices[f], b = indices[f+1], c = indices[f+2]
+    R.fromArray(pattern, a * 3)
+    S.fromArray(pattern, b * 3).sub(R)
+    T.fromArray(pattern, c * 3).sub(R)
+    // Y increases downward in the reference photos. Unscale the
+    // projection coordinates before evaluating the face direction.
+    S.y *= -1.6; T.y *= -1.6
+    S.z *= .68; T.z *= .68
+    const n = S.cross(T)
+    let name = n.z >= 0 ? 'front' : 'back'
+    const side = n.x > 0 ? 'left' : 'right'
+    const end = n.y > 0 ? 'top' : 'bottom'
+    if (panels[side] && Math.abs(n.x) > Math.abs(n.z) * 1.12) name = side
+    if (panels[end] && (!image.isFullBody || (end==='top' ? R.y < .21 : R.y > .81)) && Math.abs(n.y) > Math.max(Math.abs(n.x), Math.abs(n.z)) * 1.2) name = end
+    const standing = image.isFullBody && (name==='top'||name==='bottom')
+      ? (n.z>=0?'front':'back') : name
+    out.push(add(a,name,standing),add(b,name,standing),add(c,name,standing))
+  }
+  g.setIndex(out)
+  for (const [name, data, size] of [['position', copy, 3], ['normal', normals, 3], ['uv', uv, 2], ['tailoring', trim, 3]])
+    g.setAttribute(name, new BufferAttribute(new Float32Array(data), size))
   return g
 }
 
-// Evaluate whether a body vertex belongs to a specific top or bottom garment
-function garmentMask(kind, rx, ry, rz, pelY, pelZ, len, lUpperLegY, lKneeY, lAnkleY, shX, elbowX, handX, armM, legM, headM, femWeight) {
-  if (headM > 0.35) return 0
-  const ax = Math.abs(rx)
-  const t = (ry - pelY) / len
-  const front = smoothstep(-0.15, 0.45, rz - pelZ)
-  const back = 1 - front
-  const armFrac = armM > 0.2 ? clamp((ax - shX * 0.92) / Math.max(0.5, Math.abs(handX - shX)), 0, 1.2) : 0
-  const legFrac = legM > 0.15 ? clamp((lUpperLegY - ry) / Math.max(0.5, lUpperLegY - lAnkleY), 0, 1.1) : 0
-
-  if (kind === 'T-Shirt') {
-    const neckCut = t > 0.95 && ax < 0.58 ? 0 : 1
-    if (armM > 0.45 && armFrac > 0.36) return 0
-    if (t < 0.08 || t > 1.06) return 0
-    return neckCut
-  }
-  if (kind === 'Long Sleeve' || kind === 'Jacket') {
-    const neckCut = t > 0.97 && ax < (kind === 'Jacket' ? 0.52 : 0.56) ? 0 : 1
-    if (armM > 0.35 && armFrac > 0.80) return 0
-    if (t < (kind === 'Jacket' ? 0.02 : 0.07) || t > 1.08) return 0
-    return neckCut
-  }
-  if (kind === 'Tank Top') {
-    if (armM > 0.28) return 0
-    if (t < 0.10 || t > 1.04) return 0
-    // Scoop neckline
-    if (front > 0.5 && t > 0.85 && ax < 0.65) return 0
-    if (back > 0.5 && t > 0.92 && ax < 0.52) return 0
-    return 1
-  }
-  if (kind === 'Crop Top') {
-    if (armM > 0.42 && armFrac > 0.26) return 0
-    if (t < 0.46 || t > 1.04) return 0
-    if (front > 0.5 && t > 0.88 && ax < 0.62) return 0
-    return 1
-  }
-  if (kind === 'Sports Bra') {
-    if (armM > 0.25) return 0
-    if (t < 0.56 || t > 1.02) return 0
-    // Straps over shoulders (ax between 0.52 and 0.95)
-    if (t > 0.83) {
-      if (front > 0.5) return ax > 0.52 && ax < 0.96 ? 1 : 0
-      return ax > 0.22 && ax < 0.78 ? 1 : 0 // racerback
-    }
-    return 1
-  }
-  if (kind === 'Bikini Top') {
-    if (armM > 0.22) return 0
-    if (t < 0.57 || t > 1.03) return 0
-    if (front > 0.4) {
-      // Triangular cups centered on breasts + neck halter straps
-      const cup = t >= 0.58 && t <= 0.84 && ax > 0.16 && ax < 1.52
-      const strap = t > 0.82 && ax > 0.46 && ax < 0.78
-      return cup || strap ? 1 : 0
-    }
-    // Thin back band + strap
-    const band = t >= 0.63 && t <= 0.72
-    return band ? 1 : 0
-  }
-  if (kind === 'Bodysuit') {
-    if (armM > 0.35 && armFrac > 0.80) return 0
-    if (legM > 0.45 && legFrac > 0.08) return 0
-    if (t < -0.32 || t > 1.06) return 0
-    if (front > 0.5 && t > 0.90 && ax < 0.56) return 0
-    return 1
-  }
-  if (kind === 'Briefs') {
-    if (armM > 0.15) return 0
-    if (legM > 0.5 && legFrac > 0.11) return 0
-    if (t > 0.12 || t < -0.33) return 0
-    return 1
-  }
-  if (kind === 'Bikini Bottom') {
-    if (armM > 0.15) return 0
-    if (legM > 0.45 && legFrac > 0.06) return 0
-    if (t > 0.06 || t < -0.33) return 0
-    // High-cut V sides on front
-    const highCut = front > 0.5 && t < -0.05 && ax > 0.55 + (t + 0.28) * 3.8
-    return highCut ? 0 : 1
-  }
-  if (kind === 'Shorts') {
-    if (armM > 0.15) return 0
-    if (t > 0.18) return 0
-    if (legM > 0.25 && legFrac > 0.34) return 0
-    if (t < -0.58) return 0
-    return 1
-  }
-  if (kind === 'Leggings' || kind === 'Jeans') {
-    if (armM > 0.15) return 0
-    if (t > 0.22) return 0
-    if (legM > 0.25 && legFrac > 0.95) return 0
-    return 1
-  }
-  return 0
+// Use the envelope of posed hips and legs at each level. Smooth the
+// envelope downwards so the shell bridges the thighs instead of tracing them.
+function skirtLength(kind, p, J, len) {
+  const maxDrop = J.pelvis.y + .245 * len - J['l-ankle'].y
+  const ratio = {'Mini Skirt':.73, 'Pleated Skirt':.89, 'Midi Skirt':1.25, 'Maxi Skirt':maxDrop / len - .1}
+  return Math.min(maxDrop, len * (ratio[kind] + (p.clothHem ?? 0) / 100))
 }
 
-function extractBodyGarment(
-  kind,
-  P,
-  bodyNormals,
-  restSmooth,
-  faces,
-  armMaskSmooth,
-  legMaskSmooth,
-  headMaskSmooth,
-  J,
-  p,
-  scale,
-  correction,
-  clothImageData,
-  isTop,
-) {
-  const pelY = J.pelvis.y
-  const pelZ = J.pelvis.z
-  const shY = J['l-shoulder'].y
-  const len = shY - pelY
-  const lUpperLegY = J['l-upper-leg'].y
-  const lKneeY = J['l-knee'].y
-  const lAnkleY = J['l-ankle'].y
-  const shX = Math.abs(J['l-shoulder'].x)
-  const elbowX = Math.abs(J['l-elbow'].x)
-  const handX = Math.abs(J['l-hand'].x)
-  const femWeight = clamp(1 - (p.frame ?? 50) / 100, 0, 1)
-
-  const count = P.length / 3
-  const mask = new Uint8Array(count)
-  let minY = Infinity,
-    maxY = -Infinity,
-    maxAbsX = 0.5
-
-  for (let i = 0; i < count; i++) {
-    const k = i * 3
-    const rx = restSmooth[k],
-      ry = restSmooth[k + 1],
-      rz = restSmooth[k + 2]
-    const m = garmentMask(
-      kind,
-      rx,
-      ry,
-      rz,
-      pelY,
-      pelZ,
-      len,
-      lUpperLegY,
-      lKneeY,
-      lAnkleY,
-      shX,
-      elbowX,
-      handX,
-      armMaskSmooth[i],
-      legMaskSmooth[i],
-      headMaskSmooth[i],
-      femWeight,
-    )
-    mask[i] = m
-    if (m) {
-      if (ry < minY) minY = ry
-      if (ry > maxY) maxY = ry
-      if (Math.abs(rx) > maxAbsX && armMaskSmooth[i] < 0.4) maxAbsX = Math.abs(rx)
+function skirt(ctx, kind, image) {
+  const { P, rest, arm, p, len, J, unit, floor, correction, bounds } = ctx
+  const pleated = kind === 'Pleated Skirt'
+  const top = J.pelvis.y + .245 * len
+  const drop = skirtLength(kind,p,J,len)
+  const y0 = top * unit - floor * correction
+  const count = 42, columns = 128
+  const rings = Array.from({ length: count + 1 }, () => ({ x: 0, f: -Infinity, b: Infinity }))
+  for (let i = 0; i < arm.length; i++) {
+    if (arm[i] > .18 || rest[i*3+1] > top + .5) continue
+    const row = Math.round(count * (y0 - P[i*3+1]) / (drop * unit))
+    for (let j = Math.max(0,row - 1); j <= Math.min(count,row + 1); j++) {
+      const r = rings[j]
+      r.x = Math.max(r.x, Math.abs(P[i*3]))
+      r.f = Math.max(r.f, P[i*3+2])
+      r.b = Math.min(r.b, P[i*3+2])
     }
   }
-
-  // Collect all triangles where at least 2 vertices are inside the garment mask (prevents jagged holes)
-  const vertMap = new Int32Array(count).fill(-1)
-  const subVerts = []
-  const subUvs = []
-  const subIdx = []
-
-  const fit = (p.clothFit ?? 30) / 100
-  const wrinkles = (p.clothWrinkles ?? 35) / 100
-  const depthReliefAmt = (p.clothDepthRelief ?? 55) / 100
-  const sFactor = scale * correction
-
-  const baseThickness =
-    kind === 'Jacket'
-      ? 0.095 + fit * 0.085
-      : kind === 'Jeans'
-        ? 0.065 + fit * 0.065
-        : kind === 'T-Shirt' || kind === 'Long Sleeve' || kind === 'Shorts'
-          ? 0.055 + fit * 0.07
-          : 0.032 + fit * 0.035
-
-  const ySpan = Math.max(0.5, maxY - minY)
-  // Full-body vertical span in rest space for mapping full-body photos accurately
-  const bodyTopY = J.head.y + 1.0
-  const bodyBotY = J['l-ankle'].y - 0.6
-  const bodySpanY = Math.max(1, bodyTopY - bodyBotY)
-
-  function getOrAddVert(origIdx) {
-    let idx = vertMap[origIdx]
-    if (idx !== -1) return idx
-    idx = subVerts.length / 3
-    vertMap[origIdx] = idx
-
-    const k = origIdx * 3
-    const px = P[k],
-      py = P[k + 1],
-      pz = P[k + 2]
-    const nx = bodyNormals[k],
-      ny = bodyNormals[k + 1],
-      nz = bodyNormals[k + 2]
-    const rx = restSmooth[k],
-      ry = restSmooth[k + 1],
-      rz = restSmooth[k + 2]
-
-    const isFront = rz >= pelZ - 0.05
-    // UV coordinates: if image is a full-body photo (from Image-to-Human), map by full-body Y;
-    // if standalone garment image, map by garment bounding Y
-    const isFullBodyImg = clothImageData?.isFullBody ?? false
-    const uPanel = clamp(0.5 + (isFront ? rx : -rx) / (maxAbsX * (isFullBodyImg ? 2.45 : 2.15)), 0.02, 0.98)
-    const vPanel = isFullBodyImg
-      ? clamp((bodyTopY - ry) / bodySpanY, 0.02, 0.98)
-      : clamp((maxY - ry) / ySpan, 0.02, 0.98)
-    const uAtlas = isFront ? uPanel * 0.5 : 0.5 + uPanel * 0.5
-
-    // Subtle organic fabric wrinkle & hem bevel
-    const wrinkleWave =
-      (Math.sin(ry * 5.2 + rx * 2.1) * 0.5 + Math.cos(ry * 9.5 - rx * 3.4) * 0.35) * 0.018 * wrinkles
-    const edgeRim = mask[origIdx] === 0 ? -0.012 : 0 // slight tuck at boundary seam for crisp hem
-
-    let offset = baseThickness + wrinkleWave + edgeRim
-    if (clothImageData?.frontDepth && depthReliefAmt > 0.01) {
-      const dObj = !isFront && clothImageData.backDepth ? clothImageData.backDepth : clothImageData.frontDepth
-      offset += sampleDepthRelief(dObj, uPanel, vPanel, clothImageData.bounds) * 0.14 * depthReliefAmt
-    }
-
-    subVerts.push(px + nx * offset * sFactor, py + ny * offset * sFactor, pz + nz * offset * sFactor)
-    subUvs.push(uAtlas, 1 - vPanel)
-    return idx
-  }
-
-  for (let f = 0; f < faces.length; f += 3) {
-    const a = faces[f],
-      b = faces[f + 1],
-      c = faces[f + 2]
-    const sum = mask[a] + mask[b] + mask[c]
-    if (sum >= 2) {
-      subIdx.push(getOrAddVert(a), getOrAddVert(b), getOrAddVert(c))
-    }
-  }
-
-  if (!subIdx.length) return null
-
-  // Smooth garment boundary edges (2-pass Taubin-style border smoothing) so necklines & hems are crisp
-  const vLen = subVerts.length / 3
-  const edgeCount = new Map()
-  const adj = Array.from({ length: vLen }, () => [])
-  const addEdge = (u, v) => {
-    const key = u < v ? u * vLen + v : v * vLen + u
-    edgeCount.set(key, (edgeCount.get(key) || 0) + 1)
-    adj[u].push(v)
-    adj[v].push(u)
-  }
-  for (let f = 0; f < subIdx.length; f += 3) {
-    addEdge(subIdx[f], subIdx[f + 1])
-    addEdge(subIdx[f + 1], subIdx[f + 2])
-    addEdge(subIdx[f + 2], subIdx[f])
-  }
-  const isBorder = new Uint8Array(vLen)
-  const borderNbrs = Array.from({ length: vLen }, () => [])
-  for (const [key, cnt] of edgeCount.entries()) {
-    if (cnt === 1) {
-      const u = Math.floor(key / vLen)
-      const v = key - u * vLen
-      isBorder[u] = 1
-      isBorder[v] = 1
-      borderNbrs[u].push(v)
-      borderNbrs[v].push(u)
-    }
-  }
-  for (let pass = 0; pass < 3; pass++) {
-    const copy = subVerts.slice()
-    for (let i = 0; i < vLen; i++) {
-      if (!isBorder[i] || borderNbrs[i].length < 2) continue
-      let ax = 0, ay = 0, az = 0
-      const ns = borderNbrs[i]
-      for (const nb of ns) {
-        ax += copy[nb * 3]
-        ay += copy[nb * 3 + 1]
-        az += copy[nb * 3 + 2]
+  const verts = [], pattern = [], indices = [], details = []
+  let width = 0, front = 0, back = 0
+  for (let i = 0; i <= count; i++) {
+    const t = i / count, y = y0 - t * drop * unit
+    const r = rings[i]
+    width = Math.max(width, r.x, 1.15 * unit)
+    front = Math.max(front, r.f, .85 * unit)
+    back = Math.min(back, r.b, -.85 * unit)
+    const flare = (.22 + (p.clothFlare ?? 35) * .018) * Math.pow(t, 1.65)
+    for (let j = 0; j < columns; j++) {
+      const a = j * Math.PI * 2 / columns
+      const fold = Math.sin(a * (pleated ? 16 : 8) + (pleated ? 0 : t * 1.2)) * smoothstep(.07, .83, t)
+      const extra = unit * (.12 + flare + (p.clothFit ?? 28) * .001 +
+        fold * (pleated ? .12 : .03) * (.3 + (p.clothWrinkles ?? 36) / 70))
+      const curve = x => Math.sign(x) * Math.pow(Math.abs(x), .80)
+      const x = (width + extra) * curve(Math.sin(a))
+      const z = (front + back) / 2 + ((front - back) / 2 + extra) * curve(Math.cos(a))
+      verts.push(x, y, z)
+      pattern.push(.5 + x / (2 * (width + extra)), bounds(t, top - t * drop), .5 + .5 * Math.cos(a))
+      details.push(Math.min(t, 1-t) * drop, x / unit, t * drop)
+      if (i) {
+        const k = i*columns + j, next = i*columns + (j+1)%columns
+        indices.push(k-columns, k, next-columns, next-columns, k, next)
       }
-      ax /= ns.length; ay /= ns.length; az /= ns.length
-      subVerts[i * 3] = copy[i * 3] * 0.45 + ax * 0.55
-      subVerts[i * 3 + 1] = copy[i * 3 + 1] * 0.45 + ay * 0.55
-      subVerts[i * 3 + 2] = copy[i * 3 + 2] * 0.45 + az * 0.55
     }
   }
-
-  const g = new BufferGeometry()
-  g.setAttribute('position', new BufferAttribute(new Float32Array(subVerts), 3))
-  g.setAttribute('uv', new BufferAttribute(new Float32Array(subUvs), 2))
-  g.setIndex(subIdx)
-  g.computeVertexNormals()
-  return g
+  return finishGarment(verts, indices, pattern, details, image, (p.clothDepthRelief ?? 60)/100, unit)
 }
 
-export function buildClothingMeshes(
-  P,
-  bodyNormals,
-  restSmooth,
-  faces,
-  armMaskSmooth,
-  legMaskSmooth,
-  headMaskSmooth,
-  J,
-  p,
-  pelvisMat,
-  scale,
-  floor,
-  correction,
-  clothImageData = null,
-) {
-  const meshes = []
-  const topKind = p.clothTop ?? 'None'
-  const botKind = p.clothBottom ?? 'None'
-
-  if (topKind && topKind !== 'None') {
-    const geo = extractBodyGarment(
-      topKind,
-      P,
-      bodyNormals,
-      restSmooth,
-      faces,
-      armMaskSmooth,
-      legMaskSmooth,
-      headMaskSmooth,
-      J,
-      p,
-      scale,
-      correction,
-      clothImageData,
-      true,
-    )
-    if (geo) meshes.push({ name: 'Cloth_Top', kind: topKind, geo, color: p.clothTopColor ?? '#2a3342', useTexture: !!clothImageData?.atlasCanvas })
-  }
-
-  if (botKind && botKind !== 'None') {
-    let geo
-    if (botKind === 'Mini Skirt' || botKind === 'Midi Skirt') {
-      geo = buildSkirtMesh(P, restSmooth, armMaskSmooth, J, p, pelvisMat, scale, floor, correction, botKind, clothImageData)
-    } else {
-      geo = extractBodyGarment(
-        botKind,
-        P,
-        bodyNormals,
-        restSmooth,
-        faces,
-        armMaskSmooth,
-        legMaskSmooth,
-        headMaskSmooth,
-        J,
-        p,
-        scale,
-        correction,
-        clothImageData,
-        false,
-      )
+// Relax fabric over small concavities in the posed surface. The tangent
+// plane at each skin contact limits inward motion. Keep the cut fixed.
+function relaxFabric(verts, indices, details, normals, unit, iterations) {
+  const original = new Float32Array(verts)
+  const sums = new Float32Array(verts.length), weights = new Uint16Array(verts.length / 3)
+  for (const i of indices) weights[i] += 2
+  for (let pass = 0; pass < iterations; pass++) {
+    sums.fill(0)
+    for (let f = 0; f < indices.length; f += 3) {
+      const a = 3*indices[f], b = 3*indices[f+1], c = 3*indices[f+2]
+      for (let j = 0; j < 3; j++) {
+        sums[a+j] += verts[b+j] + verts[c+j]
+        sums[b+j] += verts[a+j] + verts[c+j]
+        sums[c+j] += verts[a+j] + verts[b+j]
+      }
     }
-    if (geo) meshes.push({ name: 'Cloth_Bottom', kind: botKind, geo, color: p.clothBottomColor ?? '#1e2838', useTexture: !!clothImageData?.atlasCanvas })
+    for (let i = 0; i < verts.length; i += 3) {
+      if (!details[i]) continue
+      const weight = 1 / weights[i / 3]
+      let dot = 0
+      for (let j = i; j < i + 3; j++) {
+        verts[j] = .28 * verts[j] + .72 * sums[j] * weight
+        dot += normals[j] * (verts[j] - original[j])
+      }
+      const shift = Math.max(0, -.023 * unit - dot)
+      for (let j = i; j < i + 3; j++) verts[j] += normals[j] * shift
+    }
   }
+}
 
+// A signed distance to the nearest hem allows triangle clipping between
+// vertices. This preserves continuous cuffs and necklines at any mesh density.
+function garment(ctx, kind, isTop, image) {
+  const { P, normal, rest, faces, arm, leg, head, J, p, len, unit, bounds } = ctx
+  const { y: py, z: pz } = J.pelvis
+  const shoulder = J['l-shoulder'], elbow = J['l-elbow'], wrist = J['l-hand']
+  const upper = J['l-upper-leg'].y
+  const legLength = upper - J['l-ankle'].y
+  const hem = (p.clothHem ?? 0) / 100 * len
+  const fit = (p.clothFit ?? 28) / 100, folds = (p.clothWrinkles ?? 36) / 100
+  const jacket = kind === 'Jacket', suit = kind === 'Bodysuit'
+  const cropped = kind === 'Crop Top', tank = kind === 'Tank Top'
+  const sport = kind === 'Sports Bra' || kind === 'Bikini Top'
+  const fullSleeve = kind === 'Long Sleeve' || jacket || suit
+  const fitted = sport || suit || kind === 'Leggings' || kind === 'Briefs' || kind === 'Bikini Bottom'
+  const tucked = isTop && p.clothBottom?.endsWith('Skirt') && !cropped && !sport
+  const low = py + len * (tucked ? .216 : cropped ? .46 : sport ? .51 : jacket ? .015 : suit ? -.34 : .085)
+  const high = py + len * (fitted && kind !== 'Leggings' ? .13 : .22)
+  const end = upper - legLength * (kind === 'Shorts' ? .34 : kind === 'Bermuda' ? .5 :
+    kind === 'Jeans' || kind === 'Leggings' ? .96 : .18) - hem
+  // Estimate the front support of the cloth in narrow horizontal strips.
+  // Tension spans the center line and carries volume down to the hem.
+  const envelope = new Float32Array(64)
+  const row = y => clamp(Math.round((y - py) / len * 56), 0, 63)
+  const drape = isTop && !fitted
+  const yaw = ((p.twist ?? 0) + (p.motion ?? 0)*.25) * Math.PI/180
+  const lean = (p.lean ?? 0) * Math.PI/180
+  const mask = new Float32Array(arm.length)
+  let minY = Infinity, maxY = -Infinity, width = .5, depth = .5
+  for (let i = 0; i < arm.length; i++) {
+    const k = 3*i, x = Math.abs(rest[k]), y = rest[k+1], z = rest[k+2] - pz
+    let d
+    if (isTop) {
+      const front = smoothstep(-.7, .4, z)
+      const cut = kind === 'V-Neck' ? .80 + .32 * x :
+        (tank || sport ? .94 - .107 * front : 1.015 - .084 * front) + .22 * x*x
+      const neck = Math.max((cut-1)*len + shoulder.y-y, x - (tank ? .84 : .72))
+      d = Math.min(neck, y-low, (.42-head[i])*len)
+      if (tank || sport) {
+        d = Math.min(d, (.29 - arm[i])*1.7)
+        if (sport) d = Math.min(d, 1.18 + Math.max(0, shoulder.y-y-.43)*1.15 - x)
+      } else if (arm[i] > .1) {
+        const A = fullSleeve ? elbow : shoulder, B = fullSleeve ? wrist : elbow
+        const dx = B.x-A.x, dy = B.y-A.y, dz = B.z-A.z
+        const length = Math.hypot(dx,dy,dz)
+        const along = ((x-A.x)*dx + (y-A.y)*dy + (rest[k+2]-A.z)*dz) / length
+        d = Math.min(d, (fullSleeve ? .93 : cropped ? .38 : .58) * length - along)
+        if (fullSleeve) d = Math.max(d, Math.min((arm[i]-.42)*len, .93*length-along))
+      }
+    } else {
+      const opening = kind === 'Briefs' || kind === 'Bikini Bottom'
+        ? py - .33*len + x * (kind === 'Briefs' ? .36 : .54) : Math.max(end, J['l-ankle'].y)
+      d = Math.min(high-y, y-opening, (.15-arm[i])*len)
+    }
+    if (drape && d > 0 && arm[i] < .15 && x < 1.14) {
+      const j = row(y)
+      envelope[j] = Math.max(envelope[j], z)
+    }
+    mask[i] = d
+    if (d >= 0) {
+      minY = Math.min(minY,y); maxY = Math.max(maxY,y)
+      if (arm[i] < .4) width = Math.max(width, x)
+      depth = Math.max(depth,Math.abs(z))
+    }
+  }
+  const verts = [], pattern = [], indices = [], details = []
+  if (drape) {
+    const limit = (.78 - .45 * fit) * len / 56
+    for (let j=62; j>=0; j--) envelope[j] = Math.max(envelope[j], envelope[j+1]-limit)
+    for (let j=1; j<64; j++) envelope[j] = Math.max(envelope[j], envelope[j-1]-len/46)
+    for (let pass=0; pass<4; pass++) {
+      const copy = envelope.slice()
+      for (let j=1; j<63; j++) envelope[j] = (copy[j-1]+2*copy[j]+copy[j+1])*.25
+    }
+  }
+  const contact = []
+  const vertex = new Int32Array(arm.length).fill(-1)
+  const edges = new Map()
+  function point(i, j = i) {
+    if (i === j && vertex[i] >= 0) return vertex[i]
+    const id = Math.min(i,j) * arm.length + Math.max(i,j)
+    if (i !== j && edges.has(id)) return edges.get(id)
+    const t = i === j ? 0 : mask[i] / (mask[i] - mask[j])
+    const mix = (array, k) => array[3*i+k] * (1-t) + array[3*j+k] * t
+    const x = mix(rest,0), y = mix(rest,1), z = mix(rest,2)-pz
+    const dist = i === j ? mask[i] : 0
+    const v = (maxY-y) / Math.max(.01,maxY-minY)
+    const gather = isTop ? bell(y-py-.95,.55) + arm[i]*bell(y-elbow.y,.48) :
+      bell(y-J['l-knee'].y,.6) + bell(y-end,.35) + bell(y-py+.62,.4)
+    const phase = y * 12 + Math.sin(x * 2.2 + z) * 2.6
+    const ripple = (.011 + .046 * gather) * folds * (.67*Math.sin(phase) + .33*Math.sin(phase*1.67))
+    // Tops sit outside the waistband. Reduce offset on opposing inner-leg
+    // surfaces to prevent inverted faces on a close stance.
+    const layer = isTop && !suit && !cropped && !sport ? .08 * (1-smoothstep(.2,.48,(y-py)/len)) : 0
+    const thickness = fitted ? .037 + fit*.042 : jacket ? .12 + fit*.14 : .066 + fit*.10
+    const ease = !isTop && leg[i] > .25 ? .52 + .48*smoothstep(0,.43,Math.abs(x)) : 1
+    const tuck = tucked ? smoothstep(.23,.31,(y-py)/len) : 1
+    const offset = Math.max(.024, (thickness + layer + ripple + .018 * bell(dist,.065))*tuck) * unit * ease
+    const index = verts.length/3
+    for (let k=0;k<3;k++) {
+      contact.push(mix(normal,k))
+      verts.push(mix(P,k) + mix(normal,k)*offset)
+    }
+    if (drape && z > .1 && arm[i] < .4) {
+      const h = (y-py)/len
+      const weight = smoothstep(.1,.56,z) * (1-smoothstep(.96,1.62,Math.abs(x))) *
+        smoothstep(.09,.39,h) * (1-smoothstep(.77,.93,h)) * (1-smoothstep(.08,.4,arm[i]))
+      const target = envelope[row(y)] - .125*x*x + .026
+      const span = Math.max(0,target-z) * unit * weight * (.84 + .16*fit)
+      const angle = yaw * smoothstep(.06,.63,h)
+      verts[3*index] += Math.sin(angle) * span
+      verts[3*index+1] -= Math.sin(lean) * span
+      verts[3*index+2] += Math.cos(angle) * Math.cos(lean) * span
+    }
+    const aspect = image?.isFullBody ? 2.65 : isTop && !tank && !sport ? 2.48 : 2.08
+    pattern.push(.5 + x/(width*aspect), bounds(v,y), .5 + z/(depth*2.02))
+    details.push(dist, x, jacket && z < 0 ? -(y-py) : y-py)
+    if (i === j) vertex[i] = index
+    else edges.set(id,index)
+    return index
+  }
+  for (let f = 0; f < faces.length; f += 3) {
+    const a = faces[f], b = faces[f+1], c = faces[f+2]
+    const count = Number(mask[a]>=0) + Number(mask[b]>=0) + Number(mask[c]>=0)
+    if (count === 3) indices.push(point(a),point(b),point(c))
+    else if (count) {
+      const poly = []
+      for (let j = 0; j < 3; j++) {
+        const from = faces[f+j], to = faces[f+(j+1)%3]
+        if (mask[from]>=0) poly.push(point(from))
+        if ((mask[from]>=0) !== (mask[to]>=0)) poly.push(point(from,to))
+      }
+      indices.push(poly[0],poly[1],poly[2])
+      if (poly.length === 4) indices.push(poly[0],poly[2],poly[3])
+    }
+  }
+  relaxFabric(verts, indices, details, contact, unit, fitted ? 3 : isTop ? 12 : 7)
+  return finishGarment(verts, indices, pattern, details, image, (p.clothDepthRelief ?? 60)/100, unit)
+}
+
+export function buildClothingMeshes(P, normal, rest, faces, arm, leg, head, J, p, pelvisMat,
+  scale, floor, correction, image = null) {
+  const len = J['l-shoulder'].y - J.pelvis.y
+  const meshes = []
+  const full = image?.isFullBody, target = image?.target
+  const y0 = full ? J['head-2'].y : J['l-shoulder'].y + .23
+  // Match the reference crop to the actual hem, including short outfits.
+  const ankle = J['l-ankle'].y, hip = J['l-upper-leg'].y
+  const length = {Shorts:.34,Bermuda:.5,Jeans:.96,Leggings:.96}[p.clothBottom] ?? .18
+  const y1 = full ? ankle - .65 : p.clothBottom?.endsWith('Skirt')
+    ? J.pelvis.y + .245 * len - skirtLength(p.clothBottom,p,J,len)
+    : Math.max(ankle, hip - (hip - ankle)*length - (p.clothHem ?? 0)*len/100)
+  function bounds(v,y) {
+    return full || target === 'Outfit' ? (y0-y)/(y0-y1) : v
+  }
+  const ctx = { P, normal, rest, faces, arm, leg, head, J, p, len, floor, correction, unit: scale*correction, bounds }
+  for (const part of ['Top','Bottom']) {
+    const kind = p['cloth'+part]
+    if (!kind || kind === 'None') continue
+    const img = target && ['Top','Bottom'].includes(target) && target !== part ? null : image
+    const geo = kind.endsWith('Skirt') ? skirt(ctx,kind,img) : garment(ctx,kind,part==='Top',img)
+    if (geo) meshes.push({ name: 'Cloth_'+part, kind, geo,
+      color: p['cloth'+part+'Color'] ?? '#2a3342', useTexture: !!img?.atlasCanvas })
+  }
   return meshes
 }

@@ -1,0 +1,24 @@
+{
+  "studio": "Mech3D Body 3",
+  "body": {
+    "anatomyDetail": "mannequin",
+    "fit": null,
+    "sex": "female",
+    "preset": "Athletic",
+    "height": 168,
+    "muscle": 74,
+    "mass": 43,
+    "shoulderSlope": -3,
+    "scapula": 54,
+    "facePreset": "Classic",
+    "expressionPreset": "Smirk",
+    "hairStyle": "High Ponytail",
+    "color": 18,
+    "clothTop": "T-Shirt",
+    "clothBottom": "Leggings",
+    "clothFabric": "Spandex",
+    "clothTopColor": "#923f55",
+    "clothBottomColor": "#293244",
+    "pose": "Wave"
+  }
+}

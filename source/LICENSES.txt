@@ -350,3 +350,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+Optional offline depth support for Body Studio
+Depth Anything V3 Small, quantized ONNX export by en970, Apache License 2.0.
+https://huggingface.co/en970/depth-anything-v3-small-onnx
+https://huggingface.co/onnx-community/depth-anything-v3-small
+ONNX Runtime Web 1.22.0, Microsoft Corporation, MIT.
+https://github.com/microsoft/onnxruntime/tree/v1.22.0
+The offline build embeds the original files compressed with gzip.

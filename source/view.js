@@ -21,7 +21,9 @@ export const colors = [
   '#9aa3ad', // 12: Sculptor Gray
   '#636e7c', // 13: Graphite Clay
   '#b0cfbf', // 14: Jade Clay
-  '#7bb4d4', // 15: Glacier Clay
+  '#7bb4d4',
+  '#f0c4b4', '#dba589', '#b87961', '#965e4e',
+  '#805344', '#633f36', '#502f26', '#36231f', // 15: Glacier Clay
 ]
 
 export const colorNames = [
@@ -41,6 +43,7 @@ export const colorNames = [
   'Graphite',
   'Jade Clay',
   'Glacier Clay',
+  'Rose beige', 'Apricot', 'Terracotta', 'Mahogany', 'Umber', 'Cocoa', 'Walnut', 'Deep neutral',
 ]
 
 export const EYE_COLORS = [
@@ -62,10 +65,10 @@ const surface = new T.ShaderMaterial({
     sss: { value: 0.45 },
     isSkin: { value: 1.0 },
     skinDetail: { value: 0.78 },
+    complexion: { value: new T.Vector3() },
     keyDir: { value: new T.Vector3(-0.48, 0.54, 0.84).normalize() },
     contrast: { value: 1.0 },
     uEyePos: { value: new T.Vector3(0.284, 6.677, 1.098) },
-    uLipY: { value: new T.Vector2(-0.54, -0.67) },
     uPelvisPos: { value: new T.Vector3(0, 0.066, 0.234) },
     uTorsoLen: { value: 4.37 },
     uNipPos: { value: new T.Vector2(0.96, 0.75) },
@@ -74,15 +77,12 @@ const surface = new T.ShaderMaterial({
     uAreolaScale: { value: 1.0 },
     uNippleDetail: { value: 0.55 },
     uHairColor: { value: new T.Vector3(0.16, 0.11, 0.08) },
-    uMouthOpen: { value: 0.0 },
-    uBrowRaise: { value: 0.0 },
-    uSmile: { value: 0.0 },
-    uSmirk: { value: 0.0 },
     uTanMode: { value: 0 }, // 0=off, 1=Sun-Kissed, 2=Swimwear, 3=Tank Top, 4=Crop & Shorts
     uTanParams: { value: new T.Vector3(0.55, 0.55, 0.18) }, // intensity, softness, warmth
     uPelvicParams: { value: new T.Vector4(0.75, 0.65, 0.50, 0.70) }, // detail, labiaOuter, labiaInner, cleftDepth
   },
   vertexShader: `
+  attribute vec4 faceReference;
   attribute float occlusion;
   attribute vec3 skinTint;
   attribute vec3 restPos;
@@ -91,12 +91,14 @@ const surface = new T.ShaderMaterial({
   varying vec3 vTint;
   varying vec3 vRest;
   varying vec2 vLimb;
+  varying vec4 vFace;
   varying vec3 n,v;
   void main(){
     light=occlusion/255.;
     vTint=skinTint;
     vRest=restPos;
     vLimb=limbMask;
+    vFace=faceReference;
     n=normalMatrix*normal;
     vec4 point=modelViewMatrix*vec4(position,1.);
     v=-point.xyz;
@@ -107,16 +109,17 @@ const surface = new T.ShaderMaterial({
   varying vec3 vTint;
   varying vec3 vRest;
   varying vec2 vLimb;
+  varying vec4 vFace;
   varying vec3 n,v;
   uniform vec3 tint;
   uniform float gloss;
   uniform float sss;
   uniform float isSkin;
   uniform float skinDetail;
+  uniform vec3 complexion;
   uniform vec3 keyDir;
   uniform float contrast;
   uniform vec3 uEyePos;
-  uniform vec2 uLipY;
   uniform vec3 uPelvisPos;
   uniform float uTorsoLen;
   uniform vec2 uNipPos;
@@ -125,10 +128,6 @@ const surface = new T.ShaderMaterial({
   uniform float uAreolaScale;
   uniform float uNippleDetail;
   uniform vec3 uHairColor;
-  uniform float uMouthOpen;
-  uniform float uBrowRaise;
-  uniform float uSmile;
-  uniform float uSmirk;
   uniform int uTanMode;
   uniform vec3 uTanParams;
   uniform vec4 uPelvicParams;
@@ -201,8 +200,13 @@ const surface = new T.ShaderMaterial({
 
       microGrad+=(mGrain.yzw*0.012*mesoLod + p1.yzw*0.046*poreLod + p2.yzw*0.034*fineLod);
 
-      float freckleRaw=smoothstep(0.76,0.92,noise3(vRest*24.0))*smoothstep(0.55,0.85,noise3(vRest*6.5));
-      float freckleZone=clamp(bell(t-0.92,0.14)*0.65 + smoothstep(0.2,0.8,uFemWeight)*0.22,0.0,0.78)*mesoLod;
+      // Pigment stays in bind space. Fade detail as a cell becomes subpixel.
+      float skinPatch=noise3(vRest*6.5);
+      float freckleRaw=smoothstep(.71,.85,mGrain.x)*smoothstep(.38,.74,skinPatch);
+      float bridge=bell(vRest.y-uEyePos.y+.18,.13)*front*bell(ax,.44);
+      float freckleZone=complexion.x*mesoLod*clamp(bridge*1.7+bell(t-.95,.15)+.12,0.,1.)*3.2;
+      baseCol*=vec3(1.+.085*complexion.y,1.-.025*abs(complexion.y),1.-.15*complexion.y);
+      baseCol*=1.+complexion.z*(vec3(.16,.08,.045)*(hemo-.5)+vec3(.09,.15,.19)*(mela-.5));
       vec3 skinRich=vec3(
         0.968+0.044*hemo+0.030*mela-0.012*vein-0.018*porePit*poreLod-0.055*freckleRaw*freckleZone,
         0.954+0.016*hemo+0.042*mela-0.003*vein-0.026*porePit*poreLod-0.095*freckleRaw*freckleZone,
@@ -218,14 +222,16 @@ const surface = new T.ShaderMaterial({
       baseCol*=vec3(1.0+0.055*warmFlush, 1.0-0.038*warmFlush, 1.0-0.048*warmFlush);
 
       float sebumZone=clamp(bell(t-0.95,0.12)*0.18 + vLimb.y*front*0.12, 0.0, 0.26);
-      specBreak=mix(1.0, 0.78+0.42*p1.x, 0.55+0.45*poreLod);
+      specBreak=mix(1.0, 0.78+0.42*p1.x, poreLod);
       localGloss=clamp(localGloss + sebumZone - 0.26*porePit*poreLod - 0.09*(1.0-microLine)*fineLod, 0.04, 0.82);
       localAO*=1.0 - 0.075*porePit*poreLod - 0.03*(1.0-microLine)*fineLod;
 
       // 2. PER-PIXEL 4K FACE DETAILS
-      float dyEye=vRest.y-uEyePos.y;
-      float fFace=smoothstep(uEyePos.z-0.35,uEyePos.z+0.05,vRest.z)*smoothstep(-1.02,-0.76,dyEye);
-      if(fFace > 0.05 && ax < 0.72){
+      // Canonical landmarks travel with the surface as the face moves.
+      float dyEye=vFace.y;
+      float fFace=smoothstep(-0.28,0.054,vFace.z)*smoothstep(-1.1,-0.87,dyEye);
+      if(fFace > 0.05 && abs(vFace.x) < 0.72 && dyEye < 0.92){
+        float ax=abs(vFace.x);
         float cheekFlush=bell(dyEye+0.21,0.15)*bell(ax-0.34,0.16)*fFace*(0.45+0.55*uFemWeight);
         float noseFlush=bell(dyEye+0.31,0.085)*bell(ax,0.095)*fFace*0.65;
         float fFlush=clamp(cheekFlush+noseFlush,0.,1.);
@@ -233,40 +239,35 @@ const surface = new T.ShaderMaterial({
         float tZone=(bell(dyEye-0.25,0.15)*bell(ax,0.22) + bell(dyEye+0.20,0.18)*bell(ax,0.09))*fFace;
         localGloss=clamp(localGloss+tZone*0.18,0.05,0.88);
 
-        float innerDrop=uBrowRaise < 0. ? uBrowRaise*0.062*smoothstep(0.32,0.10,ax) : uBrowRaise*0.055;
-        float browArch=0.148+innerDrop+0.036*sin(clamp((ax-0.09)/0.34,0.,1.)*2.65);
-        float browThick=0.020+0.005*(1.0-uFemWeight);
-        float browMask=bell(dyEye-browArch,browThick)*smoothstep(0.082,0.13,ax)*smoothstep(0.46,0.34,ax)*fFace;
-        float browHair=0.64+0.36*noise3(vec3(vRest.x*82.,vRest.y*34.,vRest.z*34.));
-        float browAlpha=clamp(browMask*browHair*(0.94-0.02*uFemWeight),0.,0.94);
-        vec3 browTone=mix(uHairColor*0.46, vec3(0.11,0.075,0.055), 0.42);
+        float u=clamp((ax-0.087)/0.405,0.0,1.0);
+        float browArch=0.150+0.044*sin(u*3.08)-0.019*u*u;
+        float browThick=(0.025-0.006*uFemWeight)*(1.0-0.56*smoothstep(0.48,1.,u));
+        float browMask=bell(dyEye-browArch,browThick)*smoothstep(0.086,0.126,ax)*(1.-smoothstep(0.77,1.,u))*fFace;
+        float browHair=noise3(vec3((ax-dyEye*(0.35+u))*135.,dyEye*27.,vFace.z*28.));
+        float browAlpha=clamp(browMask*(0.56+0.35*browHair),0.,0.97);
+        vec3 browTone=mix(uHairColor*0.26, vec3(0.054,0.029,0.019), 0.55);
         baseCol=mix(baseCol,browTone,browAlpha);
         localGloss*=(1.-browAlpha*0.70);
 
-        float eyeDist=length(vec2((ax-uEyePos.x)/0.145,(dyEye+0.004)/0.052));
-        float lash=bell(eyeDist-0.92,0.16)*fFace*smoothstep(-0.032,0.025,dyEye);
-        float lidCrease=bell(dyEye-0.058,0.016)*bell(ax-uEyePos.x,0.14)*fFace*uFemWeight;
-        baseCol=mix(baseCol,vec3(0.06,0.045,0.04),clamp(lash*(0.72+0.20*uFemWeight),0.,0.92));
-        baseCol=mix(baseCol,baseCol*vec3(0.84,0.74,0.72),lidCrease*0.42);
+        float eyeDist=length(vec2((ax-0.284)/0.148,(dyEye+0.006)/0.053));
+        float lash=bell(eyeDist-0.92,0.19)*fFace*smoothstep(-0.032,0.025,dyEye);
+        float lidCrease=bell(eyeDist-1.47,0.15)*fFace*smoothstep(0.018,0.051,dyEye);
+        baseCol*=vec3(1.)-vec3(0.11,0.16,0.17)*bell(eyeDist-1.1,0.74)*fFace;
+        baseCol=mix(baseCol,vec3(0.038,0.021,0.014),clamp(lash*(0.71+0.23*uFemWeight),0.,0.95));
+        baseCol*=1.-0.27*lidCrease;
 
-        // EXACT OUTER VERMILION LIPS (100% locked to measured uLipY for both Male & Female; inner 3D mouth bag shaded topologically!)
-        float dzEye=vRest.z-uEyePos.z;
-        float sSign=vRest.x >= 0. ? 1.0 : -1.0;
-        float sideSmile=uSmile+uSmirk*sSign;
-        float lipHalfW=0.205+0.022*uFemWeight+max(0.,sideSmile)*0.028;
-        float lipX=ax/lipHalfW;
-        float cornerCurve=sideSmile*0.062*lipX*lipX;
-        float outerLipZ=smoothstep(0.08,0.16,dzEye);
-        float upperArc=uLipY.x+0.026+0.015*cos(min(lipX,1.)*3.14159)-0.014*bell(ax,0.030)+cornerCurve;
-        float lowerArc=uLipY.y-0.046-0.018*cos(min(lipX,1.)*1.57)+cornerCurve*0.82;
-        float inLipX=smoothstep(1.04,0.64,lipX);
-        float lipBody=smoothstep(lowerArc-0.020,lowerArc+0.016,dyEye)*smoothstep(upperArc+0.020,upperArc-0.014,dyEye)*inLipX*outerLipZ*fFace;
-        if(lipBody > 0.02){
-          float lipCrease=0.93+0.07*sin(vRest.x*165.0+noise3(vRest*42.0)*2.2);
-          vec3 lipTone=mix(tint*vec3(0.92,0.56,0.54),vec3(0.62,0.23,0.26),0.34+0.30*uFemWeight)*lipCrease;
-          baseCol=mix(baseCol,lipTone,lipBody*0.72);
-          localGloss=mix(localGloss,max(gloss,0.68),lipBody*0.88);
-          microGrad+=vec3(sin(vRest.x*155.0)*0.016*poreLod*lipBody,0.0,0.0);
+        float lipX=clamp(ax/0.215,0.,1.);
+        float seam=-0.616-0.008*lipX*lipX;
+        float width=1.-lipX*lipX;
+        float upperArc=seam+(0.101-0.016*bell(ax,0.029))*width;
+        float lowerArc=seam-0.089*width;
+        float lipBody=smoothstep(lowerArc-0.014,lowerArc+0.013,dyEye)*(1.-smoothstep(upperArc-0.012,upperArc+0.014,dyEye))*(1.-smoothstep(0.89,1.,lipX))*fFace;
+        if(lipBody > 0.01){
+          float lipCrease=0.96+0.04*sin(vFace.x*228.0+noise3(vFace.xyz*42.0)*2.2);
+          vec3 lipTone=mix(tint*vec3(0.83,0.42,0.41),vec3(0.46,0.13,0.136),0.23+0.20*uFemWeight)*lipCrease;
+          baseCol=mix(baseCol,lipTone,lipBody*0.76);
+          localGloss=mix(localGloss,max(gloss,0.62),lipBody*0.88);
+          microGrad+=vec3(sin(vFace.x*205.0)*0.016*poreLod*lipBody,0.0,0.0);
         }
       }
 
@@ -344,11 +345,16 @@ const surface = new T.ShaderMaterial({
         baseCol*=vec3(
           1.0-tanAmt*(0.13-tanWarm*0.07)+paleLift*1.02,
           1.0-tanAmt*(0.24-tanWarm*0.02)+paleLift*1.04,
-          1.0-tanAmt*(0.36+tanWarm*0.06)+paleLift*1.06
+          1.0-tanAmt*(0.31+tanWarm*0.06)+paleLift*1.06
         );
       }
 
-      vec3 tanGrad=microGrad-N*dot(microGrad,N);
+      // Convert rest-space detail to the posed view tangent frame.
+      vec3 dx=dFdx(-v), dy=dFdy(-v);
+      vec3 tx=cross(dy,N), ty=cross(N,dx);
+      vec3 sx=dFdx(vRest), sy=dFdy(vRest);
+      vec3 tanGrad=(tx*dot(microGrad,sx)+ty*dot(microGrad,sy)) /
+        max(1e-10,length(tx)*length(sx)+length(ty)*length(sy))*1.9;
       N=normalize(N-clamp(tanGrad,-0.24,0.24));
     }
 
@@ -391,10 +397,21 @@ const surface = new T.ShaderMaterial({
     vec3 aoTint=mix(vec3(aoFactor), pow(vec3(aoFactor), vec3(0.72, 0.94, 1.07)), sss*0.62);
 
     vec3 linCol=(baseCol*(diffuse+sssCol))*aoTint + specCol*(0.35+0.65*aoFactor);
+    // Keep the swatch hue through highlight compression. Per-channel
+    // filmic curves otherwise push midtone skin toward neutral grey.
     vec3 c=aces(linCol*1.10);
+    if(isSkin>.5){
+      vec3 lit=baseCol*pow(max((diffuse+sssCol)*aoTint,vec3(.001)),vec3(.68));
+      lit+=specCol*(.48+.52*aoFactor);
+      vec3 knee=max(lit-.84,vec3(0.));
+      c=min(lit,vec3(.84))+knee/(1.+knee*6.25);
+    }
     float luma=dot(c,vec3(0.2126,0.7152,0.0722));
-    c=clamp(mix(vec3(luma),c,1.0 + 0.10*isSkin),0.0,1.0);
-    gl_FragColor=vec4(c,1.);
+    c=clamp(mix(vec3(luma),c,1.0 - 0.045*isSkin),0.0,1.0);
+    // Direct light cannot reach the back of the mouth.
+    float interior=smoothstep(0.14,0.89,vFace.w);
+    vec3 cavity=mix(vec3(0.052,0.012,0.021),vec3(0.235,0.058,0.064),smoothstep(0.06,0.28,vFace.z));
+    gl_FragColor=vec4(mix(c,cavity,interior),1.);
   }`,
 })
 
@@ -423,13 +440,13 @@ const eyeMaterial = new T.ShaderMaterial({
   void main(){
     vec3 N=normalize(n), V=normalize(v), L=normalize(keyDir);
     // Forward direction on eye sphere is +Z in local space
-    float r=length(vLocal.xy);
+    float r=length(normalize(vLocal).xy)*0.88;
     float fwd=smoothstep(-0.1,0.4,vLocal.z);
     float ang=atan(vLocal.y,vLocal.x);
     float fibers=0.78+0.22*sin(ang*28.0+r*14.0)+0.12*cos(ang*52.0-r*8.0);
     // Sclera (realistic warm ivory with subtle corner vascular AO)
     float cornerAO=smoothstep(0.66,0.34,r);
-    vec3 col=mix(vec3(0.84,0.77,0.75),vec3(0.95,0.94,0.93),cornerAO);
+    vec3 col=mix(vec3(0.73,0.68,0.65),vec3(0.88,0.86,0.83),cornerAO);
     // Iris with dark outer limbal ring, fibrous stroma, & warm golden inner collarette
     float irisMask=smoothstep(0.38,0.33,r)*fwd;
     float limbal=smoothstep(0.27,0.36,r);
@@ -450,7 +467,7 @@ const eyeMaterial = new T.ShaderMaterial({
   }`,
 })
 
-// Kajiya-Kay Dual-Highlight Anisotropic Fiber Hair Shader (4K per-pixel hair striations!)
+// Anisotropic hair shading with continuous strand directions along each lock.
 const hairMaterial = new T.ShaderMaterial({
   side: T.DoubleSide,
   uniforms: {
@@ -461,11 +478,14 @@ const hairMaterial = new T.ShaderMaterial({
   },
   vertexShader: `
   attribute float occlusion;
+  attribute vec3 strandFlow;
   varying float light;
+  varying vec3 fiberDir;
   varying vec2 vUv;
   varying vec3 n,v;
   void main(){
     light=occlusion/255.;
+    fiberDir=normalMatrix*strandFlow;
     vUv=uv;
     n=normalMatrix*normal;
     vec4 point=modelViewMatrix*vec4(position,1.);
@@ -474,6 +494,7 @@ const hairMaterial = new T.ShaderMaterial({
   }`,
   fragmentShader: `
   varying float light;
+  varying vec3 fiberDir;
   varying vec2 vUv;
   varying vec3 n,v;
   uniform vec3 hairColor;
@@ -483,38 +504,40 @@ const hairMaterial = new T.ShaderMaterial({
   float hash2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
   void main(){
     vec3 N=normalize(gl_FrontFacing ? n : -n), V=normalize(v), L=normalize(keyDir);
-    // High-frequency per-pixel hair fiber striations along UV.x (hundreds of silky strands!)
-    float f1=sin(vUv.x*165.0+sin(vUv.y*12.0)*2.0)*0.5+0.5;
-    float f2=sin(vUv.x*340.0-vUv.y*18.0)*0.5+0.5;
-    float strand=0.76+0.18*f1+0.10*f2;
+    // Filter the finer bands as their projected width falls below a pixel.
+    float fiber=vUv.x*220.0+sin(vUv.y*9.0+vUv.x*14.0);
+    float f1=0.5+0.5*sin(fiber)*(1.-smoothstep(1.,4.,fwidth(fiber)));
+    float f2=0.5+0.5*sin(fiber*2.62-vUv.y*7.)*(1.-smoothstep(.4,1.5,fwidth(fiber)));
+    float strand=0.63+0.39*f1+0.25*f2+0.115*sin(vUv.x*58.0);
+    strand*=1.+.08*sin(19.*vUv.x+sin(6.*vUv.y));
     float key=max(0.,dot(N,L));
     float fill=max(0.,dot(N,normalize(vec3(.74,.20,.42))));
     float rim=pow(1.-max(0.,dot(V,N)),2.6);
-    // Kajiya-Kay dual-lobe shifted hair highlight rings (primary cool + secondary warm hair sheen)
-    vec3 T=normalize(cross(N,vec3(1.,0.,0.)));
-    if(length(cross(N,vec3(1.,0.,0.)))<0.05) T=vec3(0.,1.,0.);
+    vec3 T=normalize(fiberDir+vec3(0.,1.e-12,0.));
     vec3 H=normalize(L+V);
     vec3 T1=normalize(T+N*(0.18+0.12*f1));
     vec3 T2=normalize(T+N*(-0.14+0.08*f2));
-    float sinTH1=sqrt(max(0.,1.-pow(dot(T1,H),2.)));
-    float sinTH2=sqrt(max(0.,1.-pow(dot(T2,H),2.)));
-    float spec1=pow(sinTH1,48.+shine*68.)*shine*0.58;
-    float spec2=pow(sinTH2,22.+shine*32.)*shine*0.36;
+    float sinTH1=sqrt(max(0.,1.-dot(T1,H)*dot(T1,H)));
+    float sinTH2=sqrt(max(0.,1.-dot(T2,H)*dot(T2,H)));
+    float spec1=pow(sinTH1,48.+shine*68.)*shine*(0.18+0.12*f1)*key;
+    float spec2=pow(sinTH2,22.+shine*32.)*shine*0.16*key;
     // Slight root darkening & luminous tip fade
     float rootFade=0.78+0.22*smoothstep(0.0,0.28,vUv.y);
-    vec3 diff=vec3(.22,.23,.26)+vec3(.76,.74,.72)*key*contrast+vec3(.20,.22,.26)*fill;
-    vec3 c=hairColor*strand*rootFade*diff+vec3(.95,.96,1.)*spec1+mix(hairColor,vec3(1.,.88,.72),0.55)*spec2+vec3(.88,.92,1.)*rim*0.16;
-    c*=.18+.82*pow(clamp(light,0.,1.),1.50);
+    vec3 diff=vec3(.28,.29,.32)+vec3(.76,.74,.72)*key*contrast+vec3(.20,.22,.26)*fill;
+    vec3 c=hairColor*strand*rootFade*diff+vec3(.95,.96,1.)*spec1+mix(hairColor,vec3(1.,.88,.72),0.55)*spec2+vec3(.88,.92,1.)*rim*0.07;
+    c*=.29+.71*pow(clamp(light,0.,1.),1.32);
     gl_FragColor=vec4(c,1.);
   }`,
 })
 
-function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
+function createClothShaderMaterial(hexColor, fabricName, mapTexture = null, kind, trim) {
   const fab = CLOTH_FABRICS[fabricName] ?? CLOTH_FABRICS.Cotton
   const col = new T.Color(hexColor || '#2a3342').convertLinearToSRGB()
   return new T.ShaderMaterial({
     side: T.DoubleSide,
     uniforms: {
+      trimAmount: { value: (trim ?? 45) / 100 },
+      zipper: { value: kind === 'Jacket' ? 1 : 0 },
       clothColor: { value: new T.Vector3(col.r, col.g, col.b) },
       roughness: { value: fab.roughness },
       sheen: { value: fab.sheen },
@@ -524,9 +547,12 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
       contrast: { value: surface.uniforms.contrast.value },
     },
     vertexShader: `
+    attribute vec3 tailoring;
+    varying vec3 seams;
     varying vec2 vUv;
     varying vec3 n,v;
     void main(){
+      seams=tailoring;
       vUv=uv;
       n=normalMatrix*normal;
       vec4 point=modelViewMatrix*vec4(position,1.);
@@ -534,8 +560,10 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
       gl_Position=projectionMatrix*point;
     }`,
     fragmentShader: `
+    varying vec3 seams;
     varying vec2 vUv;
     varying vec3 n,v;
+    uniform float trimAmount,zipper;
     uniform vec3 clothColor;
     uniform float roughness;
     uniform float sheen;
@@ -550,8 +578,18 @@ function createClothShaderMaterial(hexColor, fabricName, mapTexture = null) {
       float fill=max(0.,dot(N,normalize(vec3(.72,.18,.38))));
       float rim=pow(1.-max(0.,dot(V,N)),2.6);
       float spec=pow(max(0.,dot(N,normalize(L+V))),mix(64.,10.,roughness))*(1.-roughness)*0.45;
-      float weave=0.95+0.05*sin(vUv.x*320.)*sin(vUv.y*320.);
-      vec3 albedo=hasMap > 0.5 ? texture2D(map, vUv).rgb : clothColor*weave;
+      vec2 grain=vec2(seams.y+seams.z*.24,seams.z)*168.;
+      float fade=1.-smoothstep(.4,3.,max(fwidth(grain.x),fwidth(grain.y)));
+      float weave=1.+.043*fade*sin(grain.x)*sin(grain.y);
+      vec3 albedo=hasMap>.5 ? pow(texture2D(map,vUv).rgb,vec3(1./2.2)) : clothColor;
+      float edge=clamp(fwidth(seams.x),.004,.042);
+      float tape=1.-smoothstep(.086-edge,.086+edge,seams.x);
+      float stitch=1.-smoothstep(.007,.007+edge,abs(seams.x-.117));
+      float thread=.6+.4*sin((seams.y+seams.z)*124.);
+      float mid=abs(seams.y);
+      float zip=zipper*step(0.,seams.z)*(1.-smoothstep(.035,.05,mid));
+      albedo*=weave*(1.-.40*tape*trimAmount-.48*zip);
+      albedo+=vec3(.96,.90,.79)*trimAmount*(stitch*.47*thread+zip*.65*thread);
       vec3 diff=vec3(.28,.29,.31)+vec3(.72,.70,.68)*key*contrast+vec3(.22,.24,.27)*fill+.06*N.y;
       vec3 c=albedo*diff+vec3(.96,.98,1.)*(spec+rim*sheen*0.32);
       gl_FragColor=vec4(c,1.);
@@ -563,7 +601,7 @@ function tint(p, shaderMeta = null) {
   const idx = clamp(p.color ?? 2, 0, colors.length - 1)
   let colorHex = colors[idx]
   let sssVal = sssWeights[idx] ?? 0.42
-  let isSkin = idx <= 10 ? 1.0 : 0.0
+  let isSkin = idx <= 10 || idx >= 16 ? 1.0 : 0.0
   if (p.customSkinHex && /^#[0-9a-fA-F]{6}$/.test(p.customSkinHex)) {
     colorHex = p.customSkinHex
     sssVal = 0.44
@@ -574,6 +612,7 @@ function tint(p, shaderMeta = null) {
   surface.uniforms.gloss.value = (p.gloss ?? 22) / 100
   surface.uniforms.sss.value = sssVal
   surface.uniforms.isSkin.value = isSkin
+  surface.uniforms.complexion.value.set((p.freckles ?? 18)/100, (p.undertone ?? 0)/100, (p.mottle ?? 38)/100)
   surface.uniforms.skinDetail.value = (p.skinDetail ?? 80) / 100
 
   const hc = new T.Color(p.hairColor || '#281b14').convertLinearToSRGB()
@@ -610,11 +649,7 @@ function tint(p, shaderMeta = null) {
   surface.uniforms.uFemWeight.value = clamp(1 - (p.frame ?? 50) / 100, 0, 1)
   surface.uniforms.uFullAnatomy.value = (p.anatomyDetail ?? 'mannequin') === 'full' ? 1.0 : 0.0
   surface.uniforms.uAreolaScale.value = 0.72 + clamp((p.areolaSize ?? 50) / 100, 0, 1) * 0.62
-  surface.uniforms.uNippleDetail.value = clamp((p.nippleDetail ?? 58) / 100, 0, 1)
-  surface.uniforms.uMouthOpen.value = clamp((p.exprMouthOpen ?? 0) / 100, 0, 1)
-  surface.uniforms.uBrowRaise.value = clamp((p.exprBrowRaise ?? 0) / 100, -0.6, 1)
-  surface.uniforms.uSmile.value = clamp((p.exprSmile ?? 0) / 100, -0.5, 1)
-  surface.uniforms.uSmirk.value = clamp((p.exprSmirk ?? 0) / 100, -0.5, 0.5)
+  surface.uniforms.uNippleDetail.value = p.anatomyDetail !== 'full' || p.clothTop !== 'None' ? 0 : clamp((p.nippleDetail ?? 58) / 100, 0, 1)
   surface.uniforms.uPelvicParams.value.set(
     clamp((p.pelvicDetail ?? 75) / 100, 0, 1),
     clamp((p.labiaOuter ?? 65) / 100, 0, 1),
@@ -624,7 +659,6 @@ function tint(p, shaderMeta = null) {
 
   if (shaderMeta) {
     surface.uniforms.uEyePos.value.copy(shaderMeta.eyePos)
-    if (shaderMeta.lipY) surface.uniforms.uLipY.value.set(...shaderMeta.lipY)
     surface.uniforms.uPelvisPos.value.copy(shaderMeta.pelvisPos)
     surface.uniforms.uTorsoLen.value = shaderMeta.torsoLen
     surface.uniforms.uNipPos.value.set(shaderMeta.nipX, shaderMeta.nipT)
@@ -674,8 +708,10 @@ const floorMaterial = new T.ShaderMaterial({
  }`,
 })
 
+const toothMaterial = new T.MeshBasicMaterial({ vertexColors: true })
+
 function body(p, clothImageData = null) {
-  const { geo, eyes, pelvicGeo, hairGeo, clothMeshes, lines, rig, shaderMeta } = generate(p, clothImageData),
+  const { geo, eyes, teeth, pelvicGeo, hairGeo, clothMeshes, lines, rig, shaderMeta } = generate(p, clothImageData),
     group = new T.Group()
   group.userData.rig = rig
   group.userData.shaderMeta = shaderMeta
@@ -695,6 +731,14 @@ function body(p, clothImageData = null) {
     group.add(em)
     group.userData.parts.push(em)
   })
+
+  if (teeth) {
+    const crowns = new T.Mesh(teeth, toothMaterial)
+    crowns.name = 'Upper_teeth'
+    crowns.userData.kind = 'teeth'
+    group.add(crowns)
+    group.userData.parts.push(crowns)
+  }
 
   if (pelvicGeo) {
     const pm = new T.Mesh(pelvicGeo, surface)
@@ -720,7 +764,7 @@ function body(p, clothImageData = null) {
     group.userData.clothTex = clothTex
   }
   for (const cm of clothMeshes) {
-    const mat = createClothShaderMaterial(cm.color, p.clothFabric ?? 'Cotton', cm.useTexture ? clothTex : null)
+    const mat = createClothShaderMaterial(cm.color, p.clothFabric ?? 'Cotton', cm.useTexture ? clothTex : null, cm.kind, p.clothTrim)
     const mesh = new T.Mesh(cm.geo, mat)
     mesh.name = cm.name
     mesh.userData.kind = 'cloth'
@@ -774,6 +818,7 @@ export function viewport(host) {
     mode = 'orbit',
     spin = false,
     prev = 0
+  let focusRegion = null
   let yaw = 0.32,
     pitch = 0.095,
     zoom = 1,
@@ -808,6 +853,23 @@ export function viewport(host) {
       bounds.max.y * 0.5 + panY * size,
       panX * size * Math.sin(yaw),
     )
+    if (focusRegion) {
+      if (focusRegion === 'Torso') target.copy(group.userData.rig[2])
+      else {
+        const eyes = group.children.filter(o => o.userData.kind === 'eye')
+        if (eyes.length) {
+          target.set(0,0,0)
+          for (const eye of eyes) {
+            eye.geometry.computeBoundingSphere()
+            target.addScaledVector(eye.geometry.boundingSphere.center,1/eyes.length)
+          }
+          target.z -= .055
+        }
+      }
+      target.x -= panX * size * Math.cos(yaw)
+      target.z += panX * size * Math.sin(yaw)
+      target.y += (panY + .04) * size
+    }
     cam.position.setFromSphericalCoords(dist, pi / 2 - pitch, yaw).add(target)
     cam.lookAt(target)
     cam.setViewOffset(W, H, 0, H * 0.045, W, H)
@@ -853,7 +915,21 @@ export function viewport(host) {
   }
   new ResizeObserver(resize).observe(host)
 
-  function update(p, clothImg = activeClothImage) {
+  // Color and light edits only change uniforms. Skip remeshing and
+  // texture reuploads, including when dragging sliders over a photo fit.
+  const shaderOnly = new Set(['color','customSkinHex','skinDetail','freckles','undertone',
+    'mottle','gloss','lighting','hairColor','hairShine','eyeColor','tanEnabled',
+    'tanStyle','tanIntensity','tanSoftness','tanWarmth','preset','expressionPreset','facePreset'])
+  let previous = {}
+  function update(p, clothImg = activeClothImage, force = false) {
+    const unchanged = !force && group && Object.keys(p).every(k => shaderOnly.has(k) || p[k] === previous[k])
+    previous = {...p}
+    if (unchanged) {
+      params = p
+      tint(p,group.userData.shaderMeta)
+      draw()
+      return
+    }
     params = p
     activeClothImage = clothImg
     if (group) {
@@ -886,6 +962,7 @@ export function viewport(host) {
     group.children.slice(0, mc).forEach((o) => {
       if (s === 'Normals') o.material = normal
       else if (o.userData.kind === 'hair') o.material = hairMaterial
+      else if (o.userData.kind === 'teeth') o.material = toothMaterial
       else if (o.userData.kind === 'eye') o.material = eyeMaterial
       else if (o.userData.kind === 'cloth') o.material = o.userData.clothMat
       else o.material = surface
@@ -895,7 +972,7 @@ export function viewport(host) {
 
   const normal = new T.MeshNormalMaterial()
   function thumbnail(p) {
-    const obj = body({ ...p, clothTop: 'None', clothBottom: 'None' }, null),
+    const obj = body({ ...p, clothTop: 'T-Shirt', clothBottom: 'Jeans' }, null),
       box = new T.Box3().setFromObject(obj),
       h = box.max.y
     const c = new T.OrthographicCamera(-0.204 * h, 0.204 * h, 0.166 * h, -0.166 * h, 0.01, 10)
@@ -907,6 +984,36 @@ export function viewport(host) {
     const url = canvas.toDataURL()
     discard(obj)
     return url
+  }
+
+  // Render the current composition at native resolution, independent of
+  // the display pixel ratio. Restore the live drawing buffer on errors.
+  async function exportStill() {
+    const w=host.clientWidth, h=host.clientHeight
+    const factor=3840/Math.max(w,h)
+    const width=Math.round(w*factor),height=Math.round(h*factor)
+    const previousRatio=renderer.getPixelRatio()
+    const oldBackground=scene.background
+    let png
+    try {
+      renderer.setPixelRatio(1)
+      renderer.setSize(width,height,false)
+      scene.background=new T.Color('#202630')
+      renderer.render(scene,cam)
+      if(canvas.width!==width || canvas.height!==height) throw Error('Resolution unsupported')
+      png=new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+    } finally {
+      scene.background=oldBackground
+      renderer.setPixelRatio(previousRatio)
+      resize()
+    }
+    const blob=await png
+    if(!blob) throw Error('No PNG returned')
+    const link=document.createElement('a')
+    link.href=URL.createObjectURL(blob)
+    link.download='Mech3D-'+width+'x'+height+'.png'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000)
   }
 
   function setZoom(v) {
@@ -933,9 +1040,10 @@ export function viewport(host) {
     if (s === 'Orthographic' || s === 'Perspective') cam = s === 'Perspective' ? camera : ortho
     else {
       setSpin(false)
-      zoom = 1
+      focusRegion = ['Portrait','Torso','Hair'].includes(s) ? s : null
+      zoom = { Portrait: 5.5, Hair: 3.6, Torso: 2.1 }[s] ?? 1
       panX = panY = 0
-      yaw = { Front: 0, Left: -pi / 2, Right: pi / 2, Back: pi, Top: 0 }[s] ?? 0.32
+      yaw = { Portrait: 0, Hair: 0.48, Torso: 0.25, Front: 0, Left: -pi / 2, Right: pi / 2, Back: pi, Top: 0 }[s] ?? 0.32
       pitch = s === 'Top' ? pi * 0.499 : s === 'Home' ? 0.095 : 0
     }
     draw()
@@ -994,14 +1102,16 @@ export function viewport(host) {
     view,
     tool,
     thumbnail,
+    exportStill,
     resize,
     setClothImage: (imgData) => {
       activeClothImage = imgData
-      if (params) update(params, imgData)
+      if (params) update(params, imgData, true)
     },
     getClothImage: () => activeClothImage,
     setCamera: ({ yaw: y, pitch: pt, zoom: z, panX: px, panY: py } = {}) => {
       setSpin(false)
+      focusRegion = null
       if (y !== undefined) yaw = y
       if (pt !== undefined) pitch = pt
       if (z !== undefined) zoom = clamp(z, 0.38, 7)

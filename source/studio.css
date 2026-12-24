@@ -1103,3 +1103,19 @@ dialog.wide {
 .hair-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 6px 0 10px; }
 .hair-swatches button { height: 22px; border-radius: 6px; border: 1.5px solid transparent; background: var(--color); cursor: pointer; }
 .hair-swatches button.active { border-color: var(--mint); box-shadow: 0 0 0 1.5px var(--mint); }
+.jump { position:sticky;top:0;z-index:4;background:#15191f;display:flex;gap:4px;padding:10px 0 9px;border-bottom:1px solid var(--border) }
+.jump button { flex:auto;padding:6px 3px;border-radius:5px;color:#cbd6df;background:#242a32;font-size:11px }
+.jump button:hover,.restoreValue:hover {color:var(--mint);background:#203835}
+.jump + h2 { margin-top:14px;border-top:0;padding-top:0 }
+#controls h2 {scroll-margin-top:48px}
+.restoreValue { margin-left:auto;margin-right:5px;color:#84929f;font-size:15px;padding:1px 4px;border-radius:4px }
+.slider:focus-within label {color:var(--mint)}
+.value input {width:35px}
+.dock {scrollbar-width:thin;scrollbar-color:#44505b transparent}
+.dock::-webkit-scrollbar {display:block;height:4px}
+.dock::-webkit-scrollbar-thumb {background:#44505b;border-radius:4px}
+@media(max-width:760px){
+  .jump {top:40px;z-index:1}
+  #controls h2 {scroll-margin-top:88px}
+  .dock {max-width:calc(100% - 22px)}
+}

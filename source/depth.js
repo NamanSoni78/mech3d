@@ -4,6 +4,11 @@
 //  - Apple Depth Pro 2 Small (christianengel/DepthPro2-S-ONNX, int8 / fp16 metric depth)
 //  - Apple Depth Pro V1 (onnx-community/DepthPro-ONNX, q4 metric depth)
 
+import {unpack} from './geometry.js'
+const embedded = () => !!document.getElementById('depthModelWeights')
+async function moduleURL(id) {
+  return URL.createObjectURL(new Blob([await unpack(id)], {type:'text/javascript'}))
+}
 const ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.min.mjs'
 const ORT_WASM_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/'
 const TF_CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js'
@@ -20,12 +25,27 @@ let tfMod = null
 const sessions = new Map()
 const modelBuffers = new Map()
 
+let startup
 async function getOrt() {
   if (ortMod) return ortMod
-  ortMod = await import(/* @vite-ignore */ ORT_CDN)
-  ortMod.env.wasm.wasmPaths = ORT_WASM_BASE
-  ortMod.env.wasm.numThreads = 1
-  return ortMod
+  if (!startup) startup = (async () => {
+    const runtime = await import(embedded() ? await moduleURL('onnxRuntime') : ORT_CDN)
+    runtime.env.wasm.numThreads = 1
+    if (embedded()) {
+      runtime.env.wasm.wasmPaths = {
+        mjs: await moduleURL('onnxLoader'),
+        wasm: URL.createObjectURL(new Blob([await unpack('onnxWasm')],{type:'application/wasm'}))
+      }
+    } else runtime.env.wasm.wasmPaths = ORT_WASM_BASE
+    return runtime
+  })()
+  try {
+    ortMod = await startup
+    return ortMod
+  } catch (err) {
+    startup = null
+    throw err
+  }
 }
 
 async function fetchWithProgress(url, label, onProgress) {
@@ -62,9 +82,11 @@ async function fetchWithProgress(url, label, onProgress) {
 async function getOrtSession(key, url, label, onProgress) {
   if (sessions.has(key)) return sessions.get(key)
   const ort = await getOrt()
-  const bytes = await fetchWithProgress(url, label, onProgress)
+  const local = embedded() && key === 'da3small'
+  if (local) onProgress?.('Preparing bundled depth model…')
+  const bytes = local ? await unpack('depthModelWeights') : await fetchWithProgress(url, label, onProgress)
   onProgress?.(`Initializing ${label}…`)
-  const providers = typeof navigator !== 'undefined' && navigator.gpu ? ['webgpu', 'wasm'] : ['wasm']
+  const providers = !embedded() && typeof navigator !== 'undefined' && navigator.gpu ? ['webgpu', 'wasm'] : ['wasm']
   let session = null
   let lastErr = null
   for (const ep of providers) {

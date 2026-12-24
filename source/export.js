@@ -2,7 +2,6 @@ import * as T from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js'
 import { STLExporter } from 'three/addons/exporters/STLExporter.js'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { skinAttributes } from './geometry.js'
 import { colors } from './view.js'
 import { CLOTH_FABRICS } from './cloth.js'
@@ -28,11 +27,6 @@ export async function save(format, group, p, rigged = false) {
   const createdMats = [skinMat, hairMat]
 
   const mc = group.userData.meshCount ?? 3
-  let eyeEndCount = 0
-  let pelvicEndCount = 0
-  let runningCount = 0
-  const rigGeos = []
-
   group.children.slice(0, mc).forEach((obj, i) => {
     const geometry = obj.geometry.clone()
     geometry.deleteAttribute('occlusion')
@@ -40,22 +34,38 @@ export async function save(format, group, p, rigged = false) {
     geometry.deleteAttribute('restPos')
     geometry.deleteAttribute('limbMask')
     geometry.deleteAttribute('eyeDir')
+    geometry.deleteAttribute('faceReference')
     const kind = obj.userData.kind ?? 'skin'
     const vCount = geometry.attributes.position.count
 
-    if (kind === 'skin' || kind === 'eye' || kind === 'hair') {
-      if (i < 3) eyeEndCount += vCount
-      if (kind === 'skin') pelvicEndCount = runningCount + vCount
-      runningCount += vCount
-      const rigGeo = geometry.clone()
-      rigGeo.deleteAttribute('uv')
-      rigGeos.push(rigGeo)
-    }
-
+    geometry.deleteAttribute('tailoring')
+    geometry.deleteAttribute('strandFlow')
     let mat = skinMat
     if (kind === 'hair') mat = hairMat
+    else if (kind === 'teeth') {
+      mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.32 })
+      createdMats.push(mat)
+    }
     else if (kind === 'eye') {
-      const em = new T.MeshStandardMaterial({ color: '#eceae6', roughness: 0.12, metalness: 0.0 })
+      // Bake the eye shader's local iris coordinates into static vertex
+      // colors. Gaze survives export because eyeDir precedes head rotation.
+      const dirs = obj.geometry.attributes.eyeDir
+      const eyeColors = new Float32Array(vCount * 3)
+      const iris = new T.Color(p.eyeColor || '#7a5c38')
+      const sclera = new T.Color('#e4dfda')
+      const pupil = new T.Color('#090912')
+      const color = new T.Color()
+      for (let j = 0; j < vCount; j++) {
+        const x = dirs.getX(j), y = dirs.getY(j)
+        const r = dirs.getZ(j) > 0 ? Math.hypot(x, y) * 0.88 : 1
+        const fibers = 0.89 + 0.11 * Math.sin(Math.atan2(y,x)*28 + r*14)
+        color.copy(iris).multiplyScalar(fibers * (1-0.78*T.MathUtils.smoothstep(r,0.27,0.36)))
+        color.lerp(pupil,1-T.MathUtils.smoothstep(r,0.11,0.16))
+        color.lerp(sclera,T.MathUtils.smoothstep(r,0.34,0.39))
+        color.toArray(eyeColors,j*3)
+      }
+      geometry.setAttribute('color', new T.BufferAttribute(eyeColors,3))
+      const em = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.17, metalness: 0.0 })
       createdMats.push(em)
       mat = em
     } else if (kind === 'cloth') {
@@ -71,18 +81,19 @@ export async function save(format, group, p, rigged = false) {
       mat = cm
     }
 
-    const part = new T.Mesh(geometry, mat)
+    const part = rigged ? new T.SkinnedMesh(geometry, mat) : new T.Mesh(geometry, mat)
+    part.userData.kind = kind
     part.name = obj.name || 'Part_' + i
     model.add(part)
   })
 
   let data
   if (format === 'GLB') {
-    const target = rigged ? bindRig(rigGeos, skinMat, group.userData.rig, eyeEndCount, pelvicEndCount) : model
-    data = await new GLTFExporter().parseAsync(target, { binary: true })
-    if (rigged) {
-      target.geometry.dispose()
-      target.skeleton.dispose()
+    const skeleton = rigged ? bindRig(model, group.userData.rig) : null
+    try {
+      data = await new GLTFExporter().parseAsync(model, { binary: true })
+    } finally {
+      skeleton?.dispose()
     }
   }
   if (format === 'OBJ') data = new OBJExporter().parse(model)
@@ -101,17 +112,84 @@ export async function save(format, group, p, rigged = false) {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 30000)
-  model.children.forEach((o) => o.geometry.dispose())
-  rigGeos.forEach((g) => g.dispose())
+  model.children.forEach((o) => o.geometry?.dispose())
   createdMats.forEach((m) => m.dispose())
 }
 
-function bindRig(rigGeos, mat, points, eyeEndCount, pelvicEndCount) {
-  const geo = mergeGeometries(rigGeos)
-  const attrs = skinAttributes(geo.attributes.position.count, eyeEndCount, pelvicEndCount)
-  for (const [key, attr] of Object.entries(attrs)) geo.setAttribute(key, attr)
-  const model = new T.SkinnedMesh(geo, mat)
-  model.name = 'Mech3D'
+// Transfer weights in the exported pose. A spatial grid keeps this bounded
+// for high resolution panels. Blending the four nearest body samples also
+// gives duplicate seam vertices identical influences.
+function garmentWeights(base, geometry) {
+  const pos = base.attributes.position, garment = geometry.attributes.position
+  const {skinIndex,skinWeight} = base.attributes
+  const cells = new Map(), cell = x => Math.floor(x * 25)
+  const key = (x,y,z) => x * 65536 + y * 256 + z
+  for(let i=0;i<pos.count;i++){
+    const id=key(cell(pos.getX(i)),cell(pos.getY(i)),cell(pos.getZ(i)))
+    if(!cells.has(id)) cells.set(id,[])
+    cells.get(id).push(i)
+  }
+  const indices = new Uint16Array(garment.count*4), weights = new Float32Array(garment.count*4)
+  const dist = new Float64Array(4), ids = new Int32Array(4), mix = new Float64Array(16)
+  for(let i=0;i<garment.count;i++){
+    const x=garment.getX(i),y=garment.getY(i),z=garment.getZ(i)
+    const cx=cell(x),cy=cell(y),cz=cell(z)
+    dist.fill(Infinity)
+    mix.fill(0)
+    for(let r=1;r<=6;r++){
+      for(let a=-r;a<=r;a++) for(let b=-r;b<=r;b++) for(let c=-r;c<=r;c++){
+        if(r>1 && Math.max(Math.abs(a),Math.abs(b),Math.abs(c))<r) continue
+        const bucket=cells.get(key(cx+a,cy+b,cz+c))
+        if(!bucket) continue
+        for(const j of bucket){
+          const d=(x-pos.getX(j))**2+(y-pos.getY(j))**2+(z-pos.getZ(j))**2
+          if(d>=dist[3]) continue
+          let k=3
+          while(k>0 && dist[k-1]>d){
+            dist[k]=dist[k-1];ids[k]=ids[k-1];k--
+          }
+          dist[k]=d;ids[k]=j
+        }
+      }
+      if(dist[3]<(r/25)**2) break
+    }
+    for(let k=0;k<4;k++) for(let h=0;h<4;h++){
+      const j=ids[k]*4+h
+      mix[skinIndex.array[j]]+=skinWeight.array[j]/(dist[k]+1e-7)
+    }
+    let sum=0
+    for(let k=0;k<4;k++){
+      const bone=mix.indexOf(Math.max(...mix))
+      indices[4*i+k]=bone
+      sum+=weights[4*i+k]=mix[bone]
+      mix[bone]=0
+    }
+    if(!sum) weights[4*i]=1
+    else for(let k=0;k<4;k++) weights[4*i+k]/=sum
+  }
+  geometry.setAttribute('skinIndex',new T.BufferAttribute(indices,4))
+  geometry.setAttribute('skinWeight',new T.BufferAttribute(weights,4))
+}
+
+function bindRig(model, points) {
+  const parts = model.children.slice()
+  const base = parts[0].geometry
+  for (const [k,attr] of Object.entries(skinAttributes(base.attributes.position.count))) base.setAttribute(k,attr)
+  for(const part of parts.slice(1)){
+    const g=part.geometry
+    if(part.userData.kind==='cloth') {
+      garmentWeights(base,g)
+      continue
+    }
+    const n=g.attributes.position.count
+    const ids=new Uint16Array(n*4),w=new Float32Array(n*4)
+    for(let i=0;i<n;i++){
+      ids[i*4]=part.userData.kind==='skin'?0:3
+      w[i*4]=1
+    }
+    g.setAttribute('skinIndex',new T.BufferAttribute(ids,4))
+    g.setAttribute('skinWeight',new T.BufferAttribute(w,4))
+  }
   const parents = [-1, 0, 1, 2, 2, 4, 5, 0, 7, 8, 2, 10, 11, 0, 13, 14]
   const names = [
     'Hips',
@@ -146,6 +224,7 @@ function bindRig(rigGeos, mat, points, eyeEndCount, pelvicEndCount) {
     }
   })
   model.updateMatrixWorld(true)
-  model.bind(new T.Skeleton(bones))
-  return model
+  const skeleton=new T.Skeleton(bones)
+  for(const part of parts) part.bind(skeleton)
+  return skeleton
 }

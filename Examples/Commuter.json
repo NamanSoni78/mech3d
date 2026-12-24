@@ -1,0 +1,28 @@
+{
+  "studio": "Mech3D Body 3",
+  "body": {
+    "anatomyDetail": "mannequin",
+    "fit": null,
+    "sex": "male",
+    "preset": "Lean",
+    "height": 181,
+    "facePreset": "Chiseled",
+    "expressionPreset": "Thoughtful",
+    "gazeX": 14,
+    "hairStyle": "Side Part",
+    "hairColor": "#281a14",
+    "color": 7,
+    "skinDetail": 76,
+    "clothTop": "Jacket",
+    "clothBottom": "Jeans",
+    "clothFabric": "Denim",
+    "clothTopColor": "#444d54",
+    "clothBottomColor": "#25354e",
+    "clothFit": 48,
+    "clothWrinkles": 40,
+    "clothHem": 2,
+    "clothTrim": 72,
+    "pose": "Pivot",
+    "turn": -19
+  }
+}

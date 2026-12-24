@@ -46,7 +46,7 @@ const VIEW_MODES = {
     { id: 'back', label: 'Back', hint: 'Back standing view' },
     { id: 'left', label: 'Left Side', hint: 'Left profile view' },
     { id: 'top', label: 'Top', hint: 'Overhead shoulder/torso view' },
-    { id: 'bottom', label: 'Bottom / 3/4', hint: 'Lower or 3/4 reference view' },
+    { id: 'bottom', label: 'Bottom', hint: 'View from below' },
   ],
 }
 
@@ -458,8 +458,8 @@ function fuseViews(results, depthCue, current) {
     chest: limit((chest - 0.18 - (mass - 50) * 0.0005) * 285, -13, 13),
     waist: limit((waist - 0.157 - (mass - 50) * 0.00076) * 320, -15, 15),
     hips: limit((hips - 0.195 - (mass - 50) * 0.00055) * 320, -12, 12),
-    chestDepth,
-    abdomen,
+    chestDepth: limit(chestDepth,-18,18),
+    abdomen: limit(abdomen,-20,20),
     pelvisDepth,
     glutes,
     thighs,
@@ -474,7 +474,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   dialog.classList.add('wide')
   const article = dialog.querySelector('article')
   article.innerHTML = `
-  <p style="margin-bottom:10px">Reconstruct a 3D human figure from <strong>1, 2, 4, or 6</strong> turnaround photos. Multi-side views fuse front/back widths with side-profile depth, posture, and volume.</p>
+  <p style="margin-bottom:10px">Estimate a 3D body from <strong>1, 2, 4, or 6</strong> turnaround photos. Multi-side views fuse front/back widths with side-profile depth, posture, and volume.</p>
   <div class="mv-bar">
     <span>View setup</span>
     <div class="choices mv-modes" id="mvModes">
@@ -493,7 +493,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   <label class="row" style="margin-bottom:8px">Depth refinement
     <select id="depthModel" class="value">
       <option value="none">Pose + Silhouette (Instant Offline)</option>
-      <option value="da3small">Depth Anything V3 Small (29 MB)</option>
+      <option value="da3small">Depth Anything V3 Small ${document.getElementById('depthModelWeights') ? '(offline)' : '(29 MB)'}</option>
       <option value="depthpro2">Apple Depth Pro 2 Small (Latest Metric)</option>
       <option value="depthpro">Apple Depth Pro V1 (Metric)</option>
     </select>
@@ -506,7 +506,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   </label>
   <label class="row" style="margin-bottom:8px">Project clothing from photos
     <select id="clothTransferMode" class="value">
-      <option value="none">Body anatomy only (no cloth)</option>
+      <option value="none">Keep current outfit</option>
       <option value="street">T-Shirt + Jeans (Texture + Depth)</option>
       <option value="active">Crop Top + Leggings (Texture + Depth)</option>
       <option value="long">Long Sleeve + Jeans (Texture + Depth)</option>
@@ -537,7 +537,17 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   const slotResults = {}
   let depthCue = null
   let frontDepthObj = null
-  let backDepthObj = null
+  let depthRevision = 0
+  let depths = {}
+  const busy = new Set()
+  const activeSlots = () => VIEW_MODES[sideCount].map(s => s.id)
+  function clearDepth() {
+    depthRevision++
+    depthCue = frontDepthObj = null
+    depths = {}
+    depthPreviewRow.hidden = true
+    runDepthBtn.disabled = false
+  }
   let fused = null
   const clothTransferSel = $('#clothTransferMode')
   let closed = false
@@ -549,10 +559,11 @@ export function photoDialog(dialog, initial, apply, current, upload) {
   }
 
   function updateFusion() {
-    fused = fuseViews(slotResults, depthCue, current)
-    const count = Object.keys(slotResults).length
+    const results = Object.fromEntries(activeSlots().filter(k => slotResults[k]).map(k => [k,slotResults[k]]))
+    fused = results.front && fuseViews(results, depthCue, current)
+    const count = Object.keys(results).length
     if (fused) {
-      const names = Object.keys(slotResults)
+      const names = Object.keys(results)
         .map((k) => k[0].toUpperCase() + k.slice(1))
         .join(', ')
       status.textContent = `Fitted ${count} view${count > 1 ? 's' : ''} (${names})${depthCue ? ' + Neural Depth' : ''}. Ready to apply.`
@@ -563,12 +574,19 @@ export function photoDialog(dialog, initial, apply, current, upload) {
         : 'Add at least a Front photo to begin.'
       btn.disabled = true
     }
-    runDepthBtn.hidden = depthSel.value === 'none' || !slotCanvases.front
+    if (activeSlots().some(k => busy.has(k)) || runDepthBtn.disabled) btn.disabled = true
+    runDepthBtn.hidden = !fused || depthSel.value === 'none' || !slotCanvases.front
   }
 
   async function processSlot(slotId, file, cardEl) {
     if (!file) return
     const ticket = (slotRev[slotId] = (slotRev[slotId] || 0) + 1)
+    clearDepth()
+    busy.add(slotId)
+    btn.disabled = true
+    runDepthBtn.hidden = true
+    delete slotResults[slotId]
+    delete slotCanvases[slotId]
     const badge = cardEl.querySelector('.mv-badge')
     const box = cardEl.querySelector('.mv-thumb')
     badge.textContent = 'Analyzing…'
@@ -617,6 +635,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
         }
       }
 
+      busy.delete(slotId)
       if (res) {
         slotResults[slotId] = res
         badge.textContent = slotId === 'top' || slotId === 'bottom' ? 'Silhouette' : 'Detected'
@@ -628,6 +647,9 @@ export function photoDialog(dialog, initial, apply, current, upload) {
       }
       updateFusion()
     } catch (err) {
+      if (closed || ticket !== slotRev[slotId]) return
+      busy.delete(slotId)
+      updateFusion()
       console.error(err)
       badge.textContent = 'Error'
       badge.className = 'mv-badge warn'
@@ -679,6 +701,7 @@ export function photoDialog(dialog, initial, apply, current, upload) {
 
   article.querySelectorAll('#mvModes button').forEach((b) => {
     b.onclick = () => {
+      clearDepth()
       sideCount = +b.dataset.count
       article.querySelectorAll('#mvModes button').forEach((x) => x.classList.toggle('selected', x === b))
       renderGrid()
@@ -686,44 +709,49 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     }
   })
 
-  depthSel.onchange = () => {
-    depthCue = null
-    depthPreviewRow.hidden = true
+  clothTransferSel.onchange = depthSel.onchange = () => {
+    clearDepth()
     updateFusion()
   }
 
   runDepthBtn.onclick = async () => {
     if (!slotCanvases.front || depthSel.value === 'none') return
-    runDepthBtn.disabled = true
-    btn.disabled = true
+    clearDepth()
+    const rev = depthRevision
+    const valid = () => !closed && rev === depthRevision
+    runDepthBtn.disabled = btn.disabled = true
+    const skipped = []
     try {
-      const dObj = await estimateDepthMap(slotCanvases.front, depthSel.value, (msg) => {
-        status.textContent = msg
-      })
-      if (dObj) {
-        frontDepthObj = dObj
-        drawDepthPreview(dObj, depthPrevCanvas)
-        $('#depthPrevLabel').textContent = dObj.model
-        let metaText = `${dObj.width}×${dObj.height} · ${dObj.backend.toUpperCase()} depth relief fused`
-        // If Back view is also provided (4-side / 6-side), compute back depth too for 360° cloth relief
-        if (slotCanvases.back && clothTransferSel.value !== 'none') {
-          status.textContent = 'Computing back-view depth relief for 360° cloth…'
-          backDepthObj = await estimateDepthMap(slotCanvases.back, depthSel.value, (msg) => {
-            status.textContent = msg
-          }).catch(() => null)
-          if (backDepthObj) metaText += ' · Front + Back 3D cloth'
+      for (const name of activeSlots()) {
+        if (!slotCanvases[name] || (name !== 'front' && clothTransferSel.value === 'none')) continue
+        try {
+          const map = await estimateDepthMap(slotCanvases[name], depthSel.value, (msg) => {
+            if (valid()) status.textContent = name + ' · ' + msg
+          })
+          if (!valid()) return
+          if (!map) throw Error('No depth map')
+          depths[name] = map
+        } catch (e) {
+          if (!valid()) return
+          if (name === 'front') throw e
+          skipped.push(name)
         }
-        $('#depthPrevMeta').textContent = metaText
-        depthPreviewRow.hidden = false
-        depthCue = analyzeNeuralDepth(dObj, slotResults.front, slotCanvases.front)
-        updateFusion()
       }
-    } catch (err) {
-      console.error(err)
-      status.textContent = `Neural depth error: ${err.message || err}`
-    } finally {
+      frontDepthObj = depths.front
+      drawDepthPreview(frontDepthObj, depthPrevCanvas)
+      $('#depthPrevLabel').textContent = frontDepthObj.model
+      $('#depthPrevMeta').textContent = Object.keys(depths).join(', ') +
+        (skipped.length ? ' · Color only on ' + skipped.join(', ') : '')
+      depthPreviewRow.hidden = false
+      depthCue = analyzeNeuralDepth(frontDepthObj, slotResults.front, slotCanvases.front)
       runDepthBtn.disabled = false
-      if (fused) btn.disabled = false
+      updateFusion()
+    } catch (err) {
+      if (valid()) {
+        clearDepth()
+        updateFusion()
+        status.textContent = 'Depth unavailable. You can still apply the silhouette fit. ' + err.message
+      }
     }
   }
 
@@ -742,22 +770,27 @@ export function photoDialog(dialog, initial, apply, current, upload) {
     let clothTransfer = null
     if (cMode !== 'none' && slotCanvases.front) {
       const bounds = detectImageForegroundBounds(slotCanvases.front)
-      const atlasCanvas = buildClothTextureAtlas(slotCanvases.front, slotCanvases.back || null, bounds)
+      const atlasCanvas = buildClothTextureAtlas(slotCanvases.front, sideCount >= 4 ? slotCanvases.back : null, bounds, {
+        right: sideCount > 1 && slotCanvases.right,
+        left: sideCount >= 4 && slotCanvases.left,
+        top: sideCount === 6 && slotCanvases.top,
+        bottom: sideCount === 6 && slotCanvases.bottom,
+      }, true)
       clothTransfer = {
         atlasCanvas,
         frontCanvas: slotCanvases.front,
-        backCanvas: slotCanvases.back || null,
+        backCanvas: sideCount >= 4 ? slotCanvases.back : null,
         frontDepth: frontDepthObj,
-        backDepth: backDepthObj,
+        backDepth: depths.back, depths,
         bounds,
         isFullBody: true,
-        sourceLabel: `${Object.keys(slotCanvases).length}-view photo${frontDepthObj ? ' + ' + frontDepthObj.model : ''}`,
+        sourceLabel: `${activeSlots().filter(k => slotCanvases[k]).length}-view photo${frontDepthObj ? ' + ' + frontDepthObj.model : ''}`,
       }
     }
     apply(
       {
         ...fused,
-        ...(clothMap[cMode] || {}),
+        ...(clothMap[cMode] || {clothTop: current.clothTop, clothBottom: current.clothBottom}),
         sex: keep ? current.sex : fused.sex,
         frame: keep ? current.frame : fused.frame,
         height: limit(+input.value, 145, 210),

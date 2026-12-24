@@ -1,37 +1,41 @@
-# Mech3D Studio v3
+# Mech3D Studio • Body Studio revision
 
-Standalone, single-file browser 3D studio combining **Image to 3D** (default tab) and **Body Studio** (human anatomy, face, hair, skin gradients, clothing, and multi-view Image-to-Human).
+Open **index.html** in a current browser with WebGL 2, WebAssembly SIMD and DecompressionStream. If the browser restricts local files, run `python3 -m http.server 8080 --bind 127.0.0.1` in this folder and visit `http://127.0.0.1:8080/`. No build is required to use the supplied app.
 
-## Quick Start
-Open `index.html` directly in any modern Chromium, Safari, or Firefox browser with WebGL 2 enabled.
+Image to 3D opens first. Its original code is preserved in source/legacy.html. Body Studio starts in Male / Mannequin with a T-shirt and jeans. Drop any file in Examples onto the Body Studio viewport to try it.
 
-## Highlights
-1. **Default Tab — Image to 3D**: Opens directly in Image to 3D with on-device neural depth models:
-   - **Apple Depth Pro 2 Small** (Latest metric depth, `384x672` FP16 ONNX)
-   - **Depth Anything V3 Small** (`29 MB` quantized ONNX)
-   - **Apple Depth Pro V1** & **Depth Anything V2**
-2. **Body Studio — Full Male & Female Anatomy**:
-   - Dedicated **Male** and **Female** modes with **Full Anatomy** and **Mannequin** toggles.
-   - Realistic Female body structure: ribcage & waist taper, trochanteric hip curve, lumbar lordosis, glute volume & lift, sacral dimples, 5 bust types (`Natural`, `Teardrop`, `Perky`, `Full`, `Athletic`) with gravity/lift/cleavage/upper/lateral/areola/nipple sliders, and sculpted female pelvic anatomy (`Natural`, `Defined`, `Soft`, `Athletic` + mons, outer/inner labia, cleft depth).
-   - Flush-connected, anatomically sculpted Male pelvic anatomy (`Circumcised`, `Uncircumcised`, `Compact`) with shaft length/girth/angle, glans & corona detail, and perineum-anchored bilobed scrotal volume & hang sliders.
-3. **Face Shape, Expressions & 14 Procedural 3D Hairstyles**:
-   - 5 Face Presets + 7 Expression Presets (`Neutral`, `Smile`, `Smirk`, `Surprised`, `Fierce`, `Thoughtful`, `Playful`) + individual face & expression sliders.
-   - 8 Female hairstyles & 6 Male hairstyles anchored to the Head bone, with 8 hair colors, custom color picker, length, volume, and sheen sliders.
-4. **Realistic Skin Colors & Sun-Kissed / Tan-Line Body Gradients**:
-   - 12 Fitzpatrick skin tones + 4 studio clays + custom skin color picker.
-   - Toggleable **Sun-Kissed & Under-Cloth Gradient** (`Sun-Kissed`, `Swimwear`, `Tank Top`, `Crop & Shorts`) with intensity, blend softness, and warmth sliders.
-5. **Clothing & Image-to-Cloth (Texture + Neural Depth 3D Relief)**:
-   - Built-in body-conforming 3D tops, bottoms, skirts, 6 outfit presets, and 5 fabric shaders (`Cotton`, `Spandex`, `Denim`, `Leather`, `Silk`).
-   - **Image-to-Cloth**: Upload any clothing/outfit photo (or project directly from 1/2/4/6-side Image-to-Human photos) with **Apple Depth Pro 2 Small** or **Depth Anything V3 Small** 3D depth relief.
-6. **12 Studio Poses & Full Exports**:
-   - 12 curated poses + full manual joint controls.
-   - Export as **GLB (Color)**, **GLB (16-Bone Rigged)**, **OBJ**, **STL (mm)**, and **JSON (`Mech3D Body 3`)**.
-7. **AI Character Generator Prompt (`ADDING_BODY.md`)**:
-   - Paste `ADDING_BODY.md` into any LLM to generate schema-exact `Mech3D Body 3` JSON files (anatomy, face, hair, skin gradient, clothing, and pose) ready to load via **Load body settings**.
+## Editing
 
-## Rebuilding `index.html` from Source
-```bash
-cd source
+- **Shape** has shortcuts for Torso, Face, Expression and Hair. These also frame the selected region. Use the focus tool to return to the whole character. Drag to orbit, Shift-drag to pan, and scroll to zoom. Individual reset arrows restore the starting values for the current sex.
+- **Pose** offers 18 starting poses, adjustable elbow planes, wrist rotation and joint angles. Use a modest stance for long dresses. An imported photo can control the limbs until you choose manual posing.
+- **Surface** includes 19 skin colors and five clay swatches, custom color, skin variation, freckle density, gloss and adjustable tan masks. Clothes includes dress combinations, garment colors, trim contrast, hem length and skirt flare.
+- **Image to Human** accepts 1, 2, 4 or 6 slots. Start with a clear standing front view. Body fitting estimates proportions and pose from landmarks and silhouettes. Enter actual standing height. Add a profile for two views.
+- **Surface → Clothes → Add photos** accepts 1, 2, 4 or 6 images. Two garment images mean front and back. Use separate PNGs named front, back, left, right, top and bottom. Select the target and depth setting before uploading. See [ADDING_BODY.md](ADDING_BODY.md) for the exact directions, image prompt and JSON examples.
+- **Depth Anything V3 Small** runs locally in the full Body Studio build. Select this model for offline depth. Image to Human also needs Run Depth Refinement. The optional Apple model choices and the separate original Image to 3D tab may need network access. Large models can take time on CPU. Texture Only skips inference.
+
+## Saving
+
+JSON preserves sliders and poses. Reattach photo textures separately. Static and rigged GLB retain the active garment texture. The rig binds the current pose to 16 joints and estimates garment weights from nearby skin vertices. For animation, export a neutral A-pose first and inspect the result in your target application. OBJ and STL are geometry exports. PNG renders the current view at 3,840 pixels on its longer side. The PNG preserves the shader look. It is not a 4K UV texture set.
+
+## Where the approximation shows
+
+The studio uses a morphable base mesh, procedural materials and modeled hair locks. Long hair follows the head rigidly. Cloth follows the body with smoothed panels and fitted skirts. It does not simulate fabric physics. Extreme bends can clip or stretch, particularly at shoulders and hems. Image projection does not infer custom garment topology or invisible surfaces. Hair or arms covering an outfit, busy backgrounds, inconsistent scale and mismatched panels can transfer unwanted pixels. Use isolated garment views where possible. Skin shading, anisotropic hair highlights and procedural trim are viewport effects and can differ from exported GLB materials.
+
+## Rebuilding
+
+Python 3 and Node.js with npm are required. From source run
+
+```sh
 npm ci
 python3 build.py
 ```
+
+The build writes ../index.html. The full source archive includes the original legacy app, pose task, body data, preset previews, quantized ONNX model, WebAssembly runtime and license notices. Setting LITE=1 omits the depth runtime and weights and uses network downloads for inference. QUICK=1 is for render development only and omits the embedded pose detector too. To regenerate the preview images at runtime after changing presets, replace source/previews.json with `{"male":{},"female":{}}` before building.
+
+## Third-party material
+
+See source/LICENSES.txt, source/depth-assets/LICENSE-ORT.txt and source/depth-assets/ThirdPartyNotices.txt. The base mesh derives from MakeHuman. The offline fitting engine is MediaPipe. The quantized depth model is en970's Depth Anything V3 Small ONNX export, used under Apache 2.0. Rendering uses Three.js. The original Image to 3D tab retains its own dependencies.
+
+## Browser verification
+
+With Playwright for Python and Chromium installed, run `python3 verification.py --out verification` from this folder. The test starts a temporary local HTTP server, switches the browser context offline after initial load, loads the supplied presets, captures a six-angle synthetic turnaround and applies it with the local neural depth model. It checks the GLB textures and joint attributes and reloads the JSON export. This checks functionality. It does not measure the accuracy of fitting real photographs.
